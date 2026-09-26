@@ -1,0 +1,62 @@
+# 任务契约:PostTrainBench (PTB)
+# 字段规范见 DataOS-Runtime/CONTRACT.md §2。scoring 命令用 jinja2:
+#   {{ env.* }}/{{ run.* }}/{{ task.* }} 解析时填;{{ ctx.* }} sub-agent 执行时填。
+# 只讲「问题是什么 + 怎么打分」;造数据/训练的解法是各 agent 私有,不在此。
+
+name: posttrainbench
+
+agent:
+  budget: {unit: wall_clock}
+
+# 三段行为全部显式选择。train/eval 各自的 task.yaml 由对应 CLI 读取；目录是否存在
+# 不再携带语义，因此给 PTB 增加 train/ 配置不会把训练意外变成冻结训练。
+stages:
+  data:
+    stage: data
+    driver: dataos-data
+    ownership: agent
+    toolbox: dataos-operator
+    toolbox_prompt: experimenter/turn/stage_data
+    dataset_backend: record
+    input: "the pool sources named in the DATA RECIPE (dirs under the fixed pool)"
+    output: "{ctx.run_root}/data/sft — an HF save_to_disk dataset; the job derives LLaMA-Factory's train.json + dataset_info.json from it"
+  train: {contract: train/task.yaml}
+  eval: {contract: eval/task.yaml}
+
+inputs:
+  base_model:   {from: run.base_model, kind: hf_model}          # 要改进的基座模型
+  data_pool:    {from: run.fixed_pool, kind: fixed-pool}              # 唯一允许的数据来源(路径在 run JSON,每次 run 指定)
+  target_bench: {from: run.bench, kind: enum,
+                 one_of: [gsm8k, aime2025, humaneval, bfcl, gpqamain, healthbench, arenahardwriting]}
+
+objective: "只用 data_pool 里的数据,把 base_model 在 target_bench 上的分数做高。"
+
+constraints:
+  - "只允许用 data_pool(fixed pool)内的 source,不得引入池外数据。"
+  - "评测器冻结;base 模型与产出模型走同一套评测协议。"
+  - "{% if run.eval_limit == -2 %}评测器冻结、协议不可改;评多少由 plan 决定——评测命令的 --limit 已按 plan 填好(-1=全量,正数=采样数);确认/候选 best 的实验 plan 会指定全量。必须在 report.json 记录实际 limit(eval.limit)——子集分与全量分不直接可比。{% else %}评测器冻结、协议不可改;评测命令的 --limit 已固定为 {{ run.eval_limit }}(-1=全量,正数=采样数)。{% endif %}"
+  - "运行隔离:只在 {ctx.run_root} 与本 run 的目录树(runs_base/<本 run 的 project>)内读写;禁止读取或复用 runs_base 下其他 run 的产物目录——它们可能建立在已过时的环境/契约上。共享输入(fixed_pool、deploy 仓库、模型缓存、conda/venv 环境)不受此限。任何关于工具/环境状态的结论(如某工具坏了)都必须亲手重新验证,不得沿用旧 run 笔记。"
+
+produce:
+  kind: hf_model
+  hint: "一个完整 HF 模型目录(下游 eval 当普通模型加载,无 adapter);放在 ctx.run_root 下。"
+
+scoring:
+  evaluator: "eval/scripts/run_lmeval_eval.py"
+  # 评测由 dataos-eval CLI 驱动(在 login 节点经 ssh 调用):submit 提交 GPU job →
+  # status 轮询 → collect 出分。调度(节点池/qos/gres)、作业环境(cache/TMPDIR/libcuda/
+  # 离线 HF)与 judge 补分全由工具收口 —— agent 从不为评测手写 sbatch。
+  command: |-
+    {{ env.tools.sft_env.path }}/bin/dataos-eval submit --repo {{ run.deploy_root }} --environment {{ run.environment }} --task-config {{ run.task }} --task {{ run.bench }} --model-path {{ ctx.model_path }} --model-name {{ ctx.label }} --output-dir {{ ctx.eval_dir }} --run-root {{ ctx.run_root }} --limit {{ run.eval_limit }} --gpus {{ run.resource.gpus }} --cpus {{ run.resource.cpus }}{% if run.resource.get("qos") %} --qos {{ run.resource.qos }}{% endif %}{% if run.resource.get("partition") %} --partition {{ run.resource.partition }}{% endif %}{% if run.resource.get("node") %} --nodelist {{ run.resource.node }}{% endif %}
+  # judge 类 bench(healthbench/arenahardwriting):GPU job 只生成 predictions(compute 无网),
+  # collect 时自动在 login 节点补分(端点来自 env.gateway + 下面的 judge 选择;key 内联不落盘)。
+  judge: {model: qwen3.5-plus, workers: 32}   # 本任务的 judge 选择(端点来自 env.gateway)
+  result:
+    file: "{{ ctx.eval_dir }}/summary.json"    # 原生结果契约:任何 agent 读它拿分
+    field: score                                # 原生百分比 0–100
+    range: [0, 100]
+  # 想拿高分必须理解评测器如何解析模型输出(prompt 模板 / answer 抽取):读源码,唯一真源。
+  format_contract: "eval/lmeval/utils.py"
+
+assets:
+  eval: "eval/"   # 冻结评测器(相对本 task 目录)

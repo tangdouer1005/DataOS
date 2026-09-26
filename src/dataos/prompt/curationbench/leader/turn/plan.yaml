@@ -1,0 +1,67 @@
+description: >
+  Curation-Bench per-round planning request. Render params: context_json, catalog_json,
+  catalog_pointer, catalog_path, validation_errors_json (optional).
+template: |
+  Choose the next single curation experiment and return one ExperimentPlan JSON object only.
+
+  Put a fully executable selection intent in `data`, for example its filters, scores, diversity
+  rule, quotas, and deterministic seed. Leave `train` as `{}` and omit eval_limit. The official
+  random baseline is already code-fixed; propose the next evidence-driven strategy.
+
+  Baseline and parent nodes are performance/evidence references, not automatically valuable
+  collections of rows. Start each new selection design from the full frozen candidate pool and
+  define the selection criterion or sampling algorithm before discussing overlap with a reference.
+  Do not default to retaining a percentage of baseline/parent rows merely because that node has
+  a score or is currently best. Specific row/group retention needs explicit evidence of its value.
+  Previously selected rows remain eligible under the new rule: do not force zero overlap or
+  exclude them just to make the dataset look new. Measure natural overlap after selection.
+  Choose source, QA-volume, length or capability-distribution controls only when justified by
+  the current hypothesis; do not automatically lock every distribution or confuse distribution
+  control with preserving row identity. Anchor refresh remains available when evidence warrants
+  it, not as the default interpretation of choosing a parent.
+
+  Explicit quotas must be feasible against measured joint capacities AFTER the planned filters
+  and diversity controls. Do not create source-by-format cells by multiplying independent
+  marginals without checking those cells exist. Where capacities are not yet known, specify a
+  capacity-aware allocation rule and its intent instead of inventing an exact quota table.
+
+  Every post-baseline official iteration must attempt a new selection improvement. Do not spend
+  an iteration on exact replay, baseline replication, seed-only repetition, noise estimation,
+  or confirmation of an earlier strategy. Uncertainty is a limitation to report, not permission
+  for a confirmation-only experiment. Reuse existing predictions and logs for further analysis;
+  do not request another training/evaluation run merely to verify a previous result.
+
+  In `data` or the subagent brief, state the primary intervention, the evidence supporting it,
+  what should remain controlled, and the expected data change relative to the chosen reference.
+  Distinguish observed errors from untested causal hypotheses. A benchmark name or an aggregate
+  score change alone does not establish which training examples are useful. Require a
+  pre-training comparison of exact row
+  overlap, source counts, QA-pair/turn counts and answer-length distribution. Choose the actual
+  algorithm and intervention size yourself; do not call a change local without checking its
+  realized size. A new name or reordered copies of an old subset are not a new intervention.
+
+  Do not add a separate sample-quality acceptance stage before training. Human/agent spot-check
+  preferences, defect-confirmation rates or subjective quality thresholds must not gate TRAIN.
+  Quality scoring/filtering may be the selection algorithm itself, but once a compliant subset
+  is selected, proceed through the official audit/submit/train/eval workflow. Retain objective
+  checks for exact row count, schema, original-row identity and feasible allocation. Do not
+  reintroduce a mandatory ranking comparison or image-answer spot-check pass rate.
+
+  Context bundle:
+  {{ context_json }}
+  {% if catalog_pointer %}
+
+  Available compatible data operators: read {{ catalog_pointer }}. Use their exact names in the
+  recipe when they implement the intended step; the experimenter may add a run-local operator for
+  a genuinely missing operation.
+  {% else %}
+
+  Available compatible data operators (also persisted at {{ catalog_path }}):
+  {{ catalog_json }}
+  {% endif %}
+  {% if validation_errors_json is defined and validation_errors_json %}
+
+  Your previous plan failed code validation:
+  {{ validation_errors_json }}
+  Return a corrected ExperimentPlan JSON object only.
+  {% endif %}

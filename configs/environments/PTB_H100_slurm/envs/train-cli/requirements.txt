@@ -1,0 +1,5 @@
+pydantic>=2
+datasets>=2.20
+pyyaml>=6.0
+jinja2>=3.1
+# dataos-train 由 build.sh 从本 repo 的 tools/train 本地安装(版本= env.yaml dataos_tools 声明)

@@ -1,0 +1,12 @@
+# Copy into the pinned Curation-Bench checkout's profiles/ directory and fill absolute paths.
+dataset_path_map:
+  llava665k: <asset-root>/datasets/llava665k
+
+model_path_map:
+  smolvlm: <asset-root>/models/SmolVLM-Base
+
+eval_data_dir: <asset-root>/LMUData
+
+env:
+  VLLM_GPU_MEMORY_UTILIZATION: "0.9"
+  BENCHMARK_VLMEVAL_TRUST_LOCAL_TSV: "1"

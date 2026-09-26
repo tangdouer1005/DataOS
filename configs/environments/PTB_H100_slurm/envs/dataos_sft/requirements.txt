@@ -1,0 +1,22 @@
+# 4.57.1 is LLaMA-Factory 0.9.4's OWN upper bound (it requires
+# transformers!=4.52.0,!=4.57.0,<=4.57.1,>=4.51.0), so this is not a fork of the backend —
+# the previous 4.52.3 was OUR pin, not a constraint. It has to move because architecture
+# support is a transformers fact: SmolLM3 landed in 4.53.0, so under 4.52.3 every SmolLM3
+# training job died at model load ("Unrecognized configuration class"). In the 2026-08-11
+# smol3 batch that cost 146 of 677 jobs (22%) — 112 architecture errors, 34 failed version
+# checks, 23 hand-written workaround scripts in which agents borrowed the eval venv to train.
+# `uv pip install --dry-run` on the built env: 2 packages change (transformers, tokenizers),
+# llamafactory/peft/trl/accelerate/torch untouched.
+transformers==4.57.1
+llamafactory==0.9.4
+deepspeed
+accelerate
+datasets>=2.20
+torchaudio==2.8.0  # pin to match torch 2.8.0 — unpinned resolves to 2.11.0 (ABI mismatch, breaks llamafactory import)
+# Pinned EQUAL to eval_env's lm-eval so the parser here is byte-for-byte the scorer's parser.
+# Why it is in the SFT env at all: build_data.py pre-validates training rows against the real
+# eval parser (`from eval.lmeval.task import _parse_bfcl_prediction`), and that module imports
+# lm_eval at import time for its ConfigurableTask base classes. Without it the check dies on
+# ModuleNotFoundError and the run trains on unvalidated targets (4b2 v5, bfcl rounds 3-4).
+# Resolution is additive only — verified by `uv pip install --dry-run` (26 added, 0 changed).
+lm-eval==0.4.12

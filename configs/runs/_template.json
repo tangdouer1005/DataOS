@@ -1,0 +1,36 @@
+{
+  "goal": "<one sentence: which model, which bench, which pool, within which budget>",
+  "workspace": "workspace/<run-id>",
+  "environment": "<name under configs/environments/>",
+  "task": "posttrainbench",
+  "bench": "<gsm8k | humaneval | gpqamain | aime2025 | arenahardwriting | healthbench | bfcl>",
+
+  "inputs": {
+    "base_model_path": "<absolute path on the exec host>",
+    "fixed_pool": "<absolute path on the exec host>"
+  },
+
+  "exec": {
+    "deploy_root": "<this repo's checkout on the exec host>",
+    "runs_base": "<where run scratch goes on the exec host>",
+    "resource": {
+      "gpus": 1,
+      "cpus": 8,
+      "node": null,
+      "qos": "<a qos the partition allows>"
+    }
+  },
+
+  "budget": {
+    "time_hours": 10,
+    "eval_samples": -2
+  },
+
+  "agent": {
+    "provider": "codex",
+    "model": "gpt-5.6-sol",
+    "effort": "medium"
+  },
+
+  "monitor_port": 8791
+}

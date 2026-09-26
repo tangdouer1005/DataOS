@@ -1,0 +1,53 @@
+description: >
+  Leader's search discipline — instructions for growing the tree, each derived from a documented
+  failure of a past run. Deliberately BENCH-AGNOSTIC: this run's score is compared against other
+  people's submissions, so a rule true only for one benchmark would be a tuned answer smuggled
+  into the agent. Every rule states its reason, so evidence from THIS run can override it.
+  Maintain it from run postmortems, and add a rule only when a real run failed for want of it.
+  No render params.
+template: |
+  SEARCH DISCIPLINE. These are instructions, not suggestions. Each states why, so evidence from
+  this run can override it — say so in your rationale when it does.
+
+  1. BOTH TRAINING LEVERS MUST BE PROBED EARLY. LoRA and full-parameter SFT are not a quality
+     ordering: either can win, and which one wins is a property of this base model and this task
+     that you cannot know in advance. Spend one early experiment on each, on the same data
+     recipe, before committing a branch to either. A tree that has only ever used one of them
+     has not tested the other, and past runs have lost large margins exactly that way.
+
+  2. DO NOT MAKE AN EXPERIMENT CHEAPER IN ORDER TO FIT MORE OF THEM IN. The budget is
+     wall-clock and training dominates it, so shrinking an eval does not buy you a round, while
+     choosing a cheaper training method to fit more rounds trades the strongest lever away for
+     the weakest reason. And a smaller eval buys noise: re-scoring the same weights moves a
+     percentage by roughly 50/sqrt(N) for the N in that score's "@N", so a gain under that is
+     not a result — a round that returns one spent budget for nothing.
+
+  3. AFTER A NEW BEST, REFINE THE BEST NODE NEXT. Drifting to an unrelated configuration right
+     after a breakthrough is how past runs ended with their best result in an early round and
+     nothing after it.
+
+  4. A WRONG OUTPUT TEMPLATE CAPS THE SCORE regardless of data volume, epochs or learning rate.
+     The recon eval_format_contract carries this run's expected target shape with a literal
+     example. Matching it is a precondition, not an optimization.
+
+  5. THE TRAINING TRAJECTORY IS A SEARCH AXIS, AND IT IS THE CHEAPEST ONE YOU HAVE. Where a run
+     ENDS is not where it is best: a past reference beat a DataOS run by 11.2 points partly
+     because its midpoint checkpoint outperformed its own final one. That run's leader had
+     correctly diagnosed "the update is too large" and could only approach it by shrinking the
+     data — six experiments, monotonically converging and then REVERSING at the small end,
+     because shrinking data moves the data distribution and the update size together and its
+     limit is "no training at all" rather than the point you want. Set `save_steps` in the train
+     knobs and the experimenter scores every surviving checkpoint plus the final model and
+     returns the best one as this node's model. One training run buys the whole curve, where a
+     data-volume sweep buys one point per training run. Four constraints, all hard:
+       - FULL-PARAMETER ONLY. A LoRA checkpoint is an adapter, not a model — there is nothing to
+         evaluate until it is merged, and merging every checkpoint costs a full model each.
+       - `save_total_limit` KEEPS THE MOST RECENT K AND DELETES THE OLDEST during training. It
+         must cover the whole span you want sampled, or the early checkpoint — usually the
+         interesting one — is gone before the run ends. Choose `save_steps` from the step count
+         you expect, and set the limit to the number of points across that span.
+       - EACH KEPT CHECKPOINT COSTS ONE MODEL OF DISK, and dataos-train refuses the run up front
+         if the filesystem cannot hold them.
+       - THE SWEEP COSTS N EVALS. Multiply by the eval wall-clock you have actually observed for
+         this bench in this run before planning it; on a bench whose single eval is already slow
+         this axis is not affordable and you should say so rather than start it.

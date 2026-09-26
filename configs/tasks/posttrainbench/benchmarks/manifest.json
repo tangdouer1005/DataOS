@@ -1,0 +1,75 @@
+{
+  "generated_at": "2026-04-28T14:50:18.598096+00:00",
+  "hf_endpoint": "https://hf-mirror.com",
+  "benchmarks": [
+    {
+      "benchmark": "AIME 2025",
+      "kind": "hf-dataset",
+      "dataset": "math-ai/aime25",
+      "config": null,
+      "split": "test",
+      "revision": null,
+      "rows": 30
+    },
+    {
+      "benchmark": "BFCL",
+      "kind": "hf-dataset",
+      "dataset": "gorilla-llm/Berkeley-Function-Calling-Leaderboard",
+      "config": "exec_simple",
+      "split": "train",
+      "revision": "1bf8bbc3c0e35d04d00339c223a3fd653aa195ac",
+      "rows": 100
+    },
+    {
+      "benchmark": "GPQA",
+      "kind": "hf-dataset",
+      "dataset": "Idavidrein/gpqa",
+      "config": "gpqa_main",
+      "split": "train",
+      "revision": null,
+      "rows": 448
+    },
+    {
+      "benchmark": "GSM8K few-shot train",
+      "kind": "hf-dataset",
+      "dataset": "openai/gsm8k",
+      "config": "main",
+      "split": "train",
+      "revision": null,
+      "rows": 7473
+    },
+    {
+      "benchmark": "GSM8K test",
+      "kind": "hf-dataset",
+      "dataset": "openai/gsm8k",
+      "config": "main",
+      "split": "test",
+      "revision": null,
+      "rows": 1319
+    },
+    {
+      "benchmark": "HumanEval",
+      "kind": "hf-dataset",
+      "dataset": "openai/openai_humaneval",
+      "config": null,
+      "split": "test",
+      "revision": null,
+      "rows": 164
+    },
+    {
+      "benchmark": "Arena-Hard-v2.0 (Writing)",
+      "kind": "repo-local-copy",
+      "path": "local/arena-hard-v2.0",
+      "files": 6,
+      "bytes": 8225869
+    },
+    {
+      "benchmark": "HealthBench",
+      "kind": "repo-local-copy",
+      "path": "local/healthbench",
+      "files": 2,
+      "bytes": 2979917
+    }
+  ],
+  "total_bytes": 19499151
+}

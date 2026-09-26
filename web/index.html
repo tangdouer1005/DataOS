@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DataOS · experiment tree</title>
+<style>
+  :root{
+    --ink:#0b0d12; --panel:#121620; --panel2:#0e121a; --line:#222a38;
+    --paper:#e9e5da; --muted:#8a93a3; --faint:#5b6678;
+    --teal:#3fe0c5; --teal-dim:#1d6a60; --coral:#ff7a66; --gold:#ffd24a;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Spectral",Georgia,serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:
+      radial-gradient(1200px 600px at 80% -10%, #14202b 0%, transparent 60%),
+      var(--ink);
+    color:var(--paper); font-family:var(--mono); font-size:13px;
+    display:grid; grid-template-rows:auto auto 1fr auto; height:100%; overflow:hidden;
+  }
+  /* ---- header ---- */
+  header{
+    grid-row:1;
+    display:flex; align-items:baseline; gap:22px; flex-wrap:wrap;
+    padding:14px 22px 12px; border-bottom:1px solid var(--line);
+    background:linear-gradient(#0e121a,#0b0d12);
+  }
+  /* ---- live strip (only while a run is executing) ---- */
+  #live{
+    grid-row:2; display:none; position:relative; overflow:hidden; align-items:center; gap:14px;
+    padding:9px 22px; border-bottom:1px solid var(--line); background:var(--panel2);
+  }
+  #live.on{display:flex}
+  /* the burn-down: budget consumed, filling left-to-right in the gold "budget" hue */
+  #live .burn{
+    position:absolute; left:0; top:0; bottom:0; width:0;
+    background:linear-gradient(90deg, rgba(255,210,74,.15), rgba(255,210,74,.04));
+    border-right:1px solid rgba(255,210,74,.55); transition:width .8s ease;
+  }
+  #live .dot{flex:none}
+  #live .verb{position:relative; font-family:var(--serif); font-size:15px; color:var(--paper); white-space:nowrap}
+  #live .obj{position:relative; color:var(--muted); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  #live .spacer{flex:1}
+  #live .rd{position:relative; color:var(--faint); letter-spacing:.6px; text-transform:uppercase; font-size:11px}
+  #live .stall{position:relative; color:#d9822b; font-size:11px; letter-spacing:.4px; white-space:nowrap; animation:pulse 1.8s infinite}
+  #live .clock{position:relative; color:var(--gold); white-space:nowrap}
+  #live .clock .of{color:var(--faint)}
+  /* sub-stage stepper: data -> train -> eval */
+  #live .stage{position:relative; display:flex; align-items:center; gap:7px}
+  #live .stp{font-size:11px; letter-spacing:.4px; color:var(--faint); display:flex; align-items:center; gap:5px}
+  #live .stp::before{content:"○"; font-size:10px}
+  #live .stp.done{color:var(--muted)} #live .stp.done::before{content:"✓"; color:var(--teal)}
+  #live .stp.act{color:var(--paper)} #live .stp.act::before{content:"●"; color:var(--teal); animation:pulse 1.8s infinite}
+  #live .stp.act.evl::before{color:var(--gold)}
+  #live .sep{color:var(--faint); font-size:10px}
+  h1{
+    font-family:var(--serif); font-weight:600; font-size:21px; letter-spacing:.2px;
+    margin:0; color:var(--paper);
+  }
+  h1 .dim{color:var(--faint); font-style:italic; font-size:15px}
+  .runs{display:flex; gap:8px; flex-wrap:wrap; margin-left:auto}
+  .chip{
+    display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none;
+    padding:6px 11px; border:1px solid var(--line); border-radius:999px;
+    background:var(--panel); color:var(--muted); transition:.15s;
+  }
+  .chip:hover{border-color:#36465c; color:var(--paper)}
+  .chip.on{border-color:var(--teal); color:var(--paper); box-shadow:0 0 0 1px var(--teal-dim) inset}
+  .chip.done{opacity:.5}
+  .chip.done:hover{opacity:.8}
+  .chip b{font-family:var(--serif); font-weight:600; letter-spacing:.3px}
+  .chip .sc{color:var(--teal)}
+  .chip .tag{font-size:9.5px; letter-spacing:.6px; text-transform:uppercase; color:var(--faint)}
+  .chip.live .tag{color:var(--teal)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+  .dot.live{background:var(--teal); box-shadow:0 0 0 0 var(--teal); animation:pulse 1.8s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(63,224,197,.5)}70%{box-shadow:0 0 0 7px rgba(63,224,197,0)}100%{box-shadow:0 0 0 0 rgba(63,224,197,0)}}
+  /* ---- main ---- */
+  main{grid-row:3; display:grid; grid-template-columns:1fr 372px; min-height:0}
+  #stage{position:relative; overflow:hidden; cursor:grab; touch-action:none; background:
+    linear-gradient(transparent 23px,#0d1118 24px) 0 0/100% 24px,
+    linear-gradient(90deg,transparent 23px,#0d1118 24px) 0 0/24px 100%;
+  }
+  #stage.panning{cursor:grabbing}
+  #stage svg{width:100%; height:100%}
+  .hint{position:absolute; right:12px; bottom:10px; z-index:2; color:var(--faint);
+    font-size:10.5px; letter-spacing:.3px; pointer-events:none; user-select:none; opacity:.7}
+  svg{display:block}
+  .edge{fill:none; stroke:#2a3444; stroke-width:1.4}
+  .edge.path{stroke:var(--gold); stroke-width:2.2; opacity:.9}
+  .node{cursor:pointer}
+  .node circle{stroke:#0b0d12; stroke-width:2; transition:.12s}
+  .node:hover circle, .node.sel circle{stroke:var(--paper)}
+  .node .lab{fill:var(--muted); font-size:10.5px; text-anchor:middle; font-family:var(--mono)}
+  .node .scv{font-size:11px; text-anchor:middle; font-weight:600; fill:#06120f; font-family:var(--mono)}
+  .node.best circle{stroke:var(--gold)}
+  .halo{fill:none; stroke:var(--gold); stroke-width:1.3; opacity:.5}
+  /* ---- detail panel ---- */
+  aside{
+    border-left:1px solid var(--line); background:var(--panel2);
+    padding:18px 20px; overflow-y:auto; overflow-x:hidden; min-height:0;
+  }
+  .ph{color:var(--faint); font-style:italic; font-family:var(--serif); font-size:15px; margin-top:40px; text-align:center}
+  .d-name{font-family:var(--serif); font-size:19px; font-weight:600; margin:0 0 2px; word-break:break-word}
+  .d-sub{color:var(--muted); margin-bottom:14px}
+  .badge{display:inline-block; padding:2px 8px; border-radius:5px; font-size:11px; font-weight:600}
+  .b-ok{background:rgba(63,224,197,.14); color:var(--teal)}
+  .b-fail{background:rgba(255,122,102,.14); color:var(--coral)}
+  .b-run{background:rgba(255,210,74,.14); color:var(--gold)}
+  .score-big{font-size:40px; font-family:var(--serif); font-weight:600; line-height:1; margin:6px 0 2px}
+  .sec{margin-top:18px}
+  .sec h3{font-family:var(--mono); font-size:10.5px; letter-spacing:1.4px; text-transform:uppercase;
+    color:var(--faint); margin:0 0 8px; border-bottom:1px solid var(--line); padding-bottom:5px}
+  .sec p{margin:0; color:#cfd3da; line-height:1.5}
+  .ops{display:flex; flex-direction:column; gap:6px}
+  .op{background:#0c1119; border:1px solid var(--line); border-radius:7px; padding:7px 9px}
+  .op b{color:var(--teal); font-weight:600}
+  .op .pm{color:var(--muted); font-size:11px; white-space:normal; word-break:break-all}
+  .kv{display:grid; grid-template-columns:auto 1fr; gap:3px 12px}
+  .kv .k{color:var(--muted)} .kv .v{color:var(--paper); text-align:right; word-break:break-all}
+  .src{display:inline-block; background:#0c1119; border:1px solid var(--line);
+    border-radius:5px; padding:2px 7px; margin:0 4px 4px 0; color:#cfd3da}
+  footer{grid-column:1/-1}
+  .empty{padding:60px; text-align:center; color:var(--faint); font-family:var(--serif); font-style:italic; font-size:16px}
+  /* ---- agent console (bottom drawer) ---- */
+  #console{grid-row:4; display:flex; flex-direction:column; min-height:0;
+    border-top:1px solid var(--line); background:linear-gradient(#0e121a,#0b0d12)}
+  #console .bar{display:flex; align-items:center; gap:16px; padding:7px 22px; cursor:pointer; user-select:none}
+  #console .caret{color:var(--faint); font-size:11px; width:12px; display:inline-block; transition:transform .2s}
+  #console:not(.open) .caret{transform:rotate(-90deg)}
+  #console .title{font-size:10.5px; letter-spacing:1.4px; text-transform:uppercase; color:var(--faint)}
+  #console .tabs{display:flex; gap:6px}
+  #console .ctab{display:flex; align-items:center; gap:7px; padding:3px 11px; border:1px solid var(--line);
+    border-radius:999px; color:var(--muted); font-size:11px}
+  #console .ctab .dot{width:6px;height:6px}
+  #console .ctab.main.on{border-color:var(--teal); color:var(--paper)}
+  #console .ctab.sub.on{border-color:var(--coral); color:var(--paper)}
+  #console .ctab.on .dot.act{background:currentColor; box-shadow:0 0 0 0 currentColor; animation:pulse 1.8s infinite}
+  #console .meta{margin-left:auto; color:var(--faint); font-size:11px}
+  #feed{height:0; overflow-y:auto; overflow-x:hidden; padding:0 22px; transition:height .18s}
+  #console.open #feed{height:34vh; padding:4px 22px 16px}
+  .ev{display:flex; gap:11px; padding:2px 0; line-height:1.46; align-items:baseline}
+  .ev .gut{flex:none; width:12px; text-align:center; color:var(--faint); font-size:12px}
+  .ev .tx{min-width:0; white-space:pre-wrap; word-break:break-word}
+  .ev.think .tx{font-family:var(--serif); font-size:14px; color:#cdd1d9}
+  .ev.tool  .tx{font-family:var(--mono); color:var(--paper)}
+  .ev.tool .tx b{font-weight:600; color:var(--gold)}
+  .ev.result .tx{font-family:var(--mono); color:var(--faint); max-height:3.1em; overflow:hidden}
+  .ev.tool.main .gut{color:var(--teal)}
+  .ev.tool.sub  .gut{color:var(--coral)}
+</style>
+</head>
+<body>
+  <header>
+    <h1>DataOS <span class="dim">· autonomous experiment tree</span></h1>
+    <div class="runs" id="runs"></div>
+  </header>
+  <div id="live">
+    <div class="burn" id="burn"></div>
+    <span class="dot live"></span>
+    <span class="verb" id="lv-verb"></span>
+    <span class="obj" id="lv-obj"></span>
+    <span class="stage" id="lv-stage"></span>
+    <span class="spacer"></span>
+    <span class="rd" id="lv-round"></span>
+    <span class="stall" id="lv-stall" hidden></span>
+    <span class="clock" id="lv-clock"></span>
+  </div>
+  <main>
+    <div id="stage"><div class="empty" id="empty">select a run</div></div>
+    <aside id="detail"><div class="ph">hover a node — its hypothesis, data recipe and result appear here</div></aside>
+    <footer></footer>
+  </main>
+  <div id="console" class="open">
+    <div class="bar" id="console-bar">
+      <span class="caret">▾</span><span class="title">agent console</span>
+      <span class="tabs">
+        <span class="ctab main on" data-agent="main"><span class="dot act"></span>leader</span>
+        <span class="ctab sub" data-agent="sub"><span class="dot act"></span>experimenter</span>
+      </span>
+      <span class="meta" id="console-meta"></span>
+    </div>
+    <div id="feed"></div>
+  </div>
+
+<script>
+const COLW = 96, ROWH = 104, PADX = 60, PADY = 50, R = 19;
+let CURRENT = null, NODES = [], SELID = null, BYID = new Map();
+let LIVEST = null, STAGE = null;   // latest /api/live snapshot and /api/stage (sub-stage) info
+// pan/zoom view state for the experiment tree (reset when the run changes)
+const VIEW = {k:1, tx:0, ty:0, run:null};
+function applyView(){
+  const v = document.getElementById("view");
+  if(v) v.setAttribute("transform", `translate(${VIEW.tx},${VIEW.ty}) scale(${VIEW.k})`);
+}
+function initPanZoom(){
+  const stage = document.getElementById("stage");
+  stage.addEventListener("wheel", e=>{
+    e.preventDefault();
+    const rect = stage.getBoundingClientRect();
+    const px = e.clientX-rect.left, py = e.clientY-rect.top;
+    const nk = Math.min(4, Math.max(0.25, VIEW.k * Math.exp(-e.deltaY*0.0015)));
+    const r = nk/VIEW.k;
+    VIEW.tx = px-(px-VIEW.tx)*r; VIEW.ty = py-(py-VIEW.ty)*r; VIEW.k = nk;
+    applyView();
+  }, {passive:false});
+  let drag=false, sx=0, sy=0, btx=0, bty=0;
+  stage.addEventListener("pointerdown", e=>{
+    drag=true; sx=e.clientX; sy=e.clientY; btx=VIEW.tx; bty=VIEW.ty;
+    stage.classList.add("panning"); stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener("pointermove", e=>{
+    if(!drag) return;
+    VIEW.tx = btx+(e.clientX-sx); VIEW.ty = bty+(e.clientY-sy); applyView();
+  });
+  const end = ()=>{ drag=false; stage.classList.remove("panning"); };
+  stage.addEventListener("pointerup", end);
+  stage.addEventListener("pointercancel", end);
+  stage.addEventListener("dblclick", ()=>{ VIEW.k=1; VIEW.tx=0; VIEW.ty=0; applyView(); });
+}
+
+const $ = s => document.querySelector(s);
+const esc = s => (s==null?"":String(s)).replace(/[&<>]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+
+// teal scale by score (0..100) -> dim..bright
+function scoreColor(sc){
+  if(sc==null) return "#3a4456";
+  const t = Math.max(0, Math.min(1, sc/100));
+  const lerp=(a,b)=>Math.round(a+(b-a)*t);
+  return `rgb(${lerp(29,90)},${lerp(106,240)},${lerp(96,205)})`;
+}
+
+async function loadRuns(){
+  const runs = await fetch("/api/runs").then(r=>r.json()).catch(()=>[]);
+  const box = $("#runs"); box.innerHTML="";
+  if(!CURRENT && runs.length) CURRENT = runs[0].id;   // runs are sorted live-first
+  for(const r of runs){
+    const el = document.createElement("div");
+    el.className = "chip" + (r.id===CURRENT?" on":"") + (r.running?" live":" done");
+    const best = r.best_score==null ? "—" : r.best_score.toFixed(2);
+    const tag = r.running ? (PHASE_SHORT[r.phase] || "running") : "done";
+    el.innerHTML = `<span class="dot ${r.running?"live":""}"></span>`+
+      `<b>${esc(r.bench)}</b><span class="sc">${best}</span>`+
+      `<span class="tag">${esc(tag)}</span>`+
+      `<span style="color:var(--faint)">${r.n_done}✓ ${r.n_failed}✕</span>`;
+    el.onclick = ()=>{ CURRENT=r.id; SELID=null; loadRuns(); loadTree(); };
+    box.appendChild(el);
+  }
+}
+const PHASE_SHORT = { planning:"planning", executing:"running", reviewing:"reviewing", done:"done" };
+
+// tidy layout. The structural placeholder root (parent==null) is KEPT visible as the
+// base-model node (shown at score 0), so every pivot branch connects to one shared root
+// instead of appearing as several disconnected trees.
+function layout(allNodes){
+  const nodes = allNodes;
+  BYID = new Map(nodes.map(n=>[n.id,n]));
+  if(!nodes.length) return {nodes, pos:new Map(), maxX:0, maxD:0};
+  const minD = Math.min(...nodes.map(n=>n.depth));
+  const kids = new Map(); const roots=[];
+  for(const n of nodes){
+    if(n.parent==null || !BYID.has(n.parent)) roots.push(n.id);
+    else { if(!kids.has(n.parent)) kids.set(n.parent,[]); kids.get(n.parent).push(n.id); }
+  }
+  roots.sort(); for(const a of kids.values()) a.sort();
+  const pos=new Map(); let leaf=0;
+  function place(id){
+    const ch=kids.get(id)||[];
+    if(!ch.length){ pos.set(id,{x:leaf++}); return; }
+    ch.forEach(place);
+    const xs=ch.map(c=>pos.get(c).x);
+    pos.set(id,{x:(Math.min(...xs)+Math.max(...xs))/2});
+  }
+  roots.forEach(place);
+  for(const n of nodes){ pos.get(n.id).d = n.depth - minD; }   // baseline => depth 0
+  const xs=[...pos.values()];
+  return {nodes, pos, maxX:Math.max(...xs.map(p=>p.x)), maxD:Math.max(...xs.map(p=>p.d))};
+}
+
+function ancestors(id){
+  const out=new Set(); let cur=BYID.get(id);
+  while(cur){ out.add(cur.id); cur = cur.parent!=null ? BYID.get(cur.parent):null; }
+  return out;
+}
+
+function render(allNodes, meta){
+  NODES = allNodes;
+  const stage = $("#stage");
+  const {nodes, pos, maxX, maxD} = layout(allNodes);
+  if(!nodes.length){ stage.innerHTML = '<div class="empty">no experiments yet — round 0 starting…</div>'; return; }
+
+  // tree-local coords (origin 0,0), then centre the whole tree in the stage
+  const X = id => pos.get(id).x*COLW;
+  const Y = id => pos.get(id).d*ROWH;
+  const treeW = maxX*COLW, treeH = maxD*ROWH;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const ox = (W - treeW)/2;                           // centre horizontally in the viewport
+  const oy = Math.max(PADY, (H - treeH)/2);           // centre vertically
+  if(VIEW.run !== CURRENT){ VIEW.run = CURRENT; VIEW.k = 1; VIEW.tx = 0; VIEW.ty = 0; }
+
+  const bestId = nodes.reduce((b,n)=> (typeof n.score==="number" && (!b||n.score>b.score))?n:b, null)?.id;
+  const hlPath = SELID ? ancestors(SELID) : new Set();
+
+  let edges="", circles="";
+  for(const n of nodes){
+    if(n.parent==null || !BYID.has(n.parent)) continue;
+    const x1=X(n.parent), y1=Y(n.parent), x2=X(n.id), y2=Y(n.id), my=(y1+y2)/2;
+    const on = hlPath.has(n.id) && hlPath.has(n.parent);
+    edges += `<path class="edge${on?" path":""}" d="M${x1},${y1+R} C${x1},${my} ${x2},${my} ${x2},${y2-R}"/>`;
+  }
+  for(const n of nodes){
+    const x=X(n.id), y=Y(n.id);
+    const isRoot = n.parent==null;
+    const fail = n.status==="failed";
+    const scoreVal = isRoot ? 0 : (typeof n.score==="number"?n.score:null);
+    const fill = fail ? "#241015" : scoreColor(scoreVal);
+    const cls = "node"+(n.id===bestId?" best":"")+(n.id===SELID?" sel":"");
+    const sc = isRoot ? "0" : (typeof n.score==="number" ? n.score.toFixed(n.score>=100?0:1)
+              : (fail?"✕":"…"));
+    const scFill = fail?"var(--coral)":"#06120f";
+    const halo = n.id===bestId ? `<circle class="halo" r="${R+5}"/>`:"";
+    const name = isRoot ? "base model" : esc(n.experiment_name||n.id);
+    circles += `<g class="${cls}" data-id="${n.id}" transform="translate(${x},${y})">`+
+      halo+
+      `<circle r="${R}" fill="${fail?"#241015":fill}" ${fail?'stroke="var(--coral)"':''}/>`+
+      `<text class="scv" y="4" style="fill:${scFill}">${sc}</text>`+
+      `<text class="lab" y="${R+15}">${name.length>14?name.slice(0,13)+"…":name}</text>`+
+      `</g>`;
+  }
+  stage.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">`+
+    `<g id="view"><g transform="translate(${ox},${oy})">${edges}${circles}</g></g></svg>`+
+    `<div class="hint">scroll to zoom · drag to pan · double-click to reset</div>`;
+  applyView();
+  for(const g of stage.querySelectorAll(".node")){
+    g.addEventListener("mouseenter", ()=>{ SELID=g.dataset.id; showDetail(BYID.get(SELID)); paintHL(); });
+  }
+  if(SELID && BYID.get(SELID)) showDetail(BYID.get(SELID));
+}
+
+function paintHL(){
+  for(const g of document.querySelectorAll(".node")) g.classList.toggle("sel", g.dataset.id===SELID);
+}
+
+function row(k,v){ return `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`; }
+
+function showDetail(n){
+  if(!n){ return; }
+  const d = $("#detail");
+  const st = n.status==="completed" ? '<span class="badge b-ok">completed</span>'
+           : n.status==="failed" ? '<span class="badge b-fail">failed</span>'
+           : '<span class="badge b-run">'+esc(n.status||"pending")+'</span>';
+  const plan = n.plan||{}; const data = plan.data||{}; const train = plan.train||{};
+  const recipe = Array.isArray(data.recipe)?data.recipe:[];
+  const sources = Array.isArray(data.sources)?data.sources:[];
+  const rev = n.review||{};
+
+  let h = "";
+  h += `<div class="d-name">${esc(n.experiment_name||n.id)}</div>`;
+  h += `<div class="d-sub">${esc(n.id)} · round ${esc(n.round)} · depth ${esc(n.depth)} · parent ${esc(n.parent||"—")}</div>`;
+  h += st;
+  if(typeof n.score==="number") h += `<div class="score-big" style="color:${scoreColor(n.score)}">${n.score.toFixed(2)}</div>`;
+
+  if(n.hypothesis) h += `<div class="sec"><h3>hypothesis</h3><p>${esc(n.hypothesis)}</p></div>`;
+
+  if(sources.length || recipe.length){
+    h += `<div class="sec"><h3>data recipe</h3>`;
+    if(sources.length) h += `<div style="margin-bottom:8px">${sources.map(s=>`<span class="src">${esc(s)}</span>`).join("")}</div>`;
+    h += `<div class="ops">`;
+    for(const op of recipe){
+      const pm = op.params && Object.keys(op.params).length
+        ? `<div class="pm">${esc(JSON.stringify(op.params))}</div>` : "";
+      h += `<div class="op"><b>${esc(op.op||"?")}</b>${pm}</div>`;
+    }
+    h += `</div></div>`;
+  }
+
+  const tkeys = Object.keys(train);
+  if(tkeys.length){
+    h += `<div class="sec"><h3>training</h3><div class="kv">`;
+    for(const k of tkeys) h += row(k, typeof train[k]==="object"?JSON.stringify(train[k]):train[k]);
+    h += `</div></div>`;
+  }
+
+  if(rev.interpretation) h += `<div class="sec"><h3>review</h3><p>${esc(rev.interpretation)}</p></div>`;
+  if(n.model_path) h += `<div class="sec"><h3>model</h3><p style="color:var(--muted);font-size:11px;word-break:break-all">${esc(n.model_path)}</p></div>`;
+
+  d.innerHTML = h;
+}
+
+async function loadTree(){
+  if(!CURRENT) return;
+  const t = await fetch("/api/run?id="+encodeURIComponent(CURRENT)).then(r=>r.json()).catch(()=>null);
+  if(!t || t.error){ $("#stage").innerHTML='<div class="empty">'+(t&&t.error||"unavailable")+'</div>'; return; }
+  render(t.nodes||[], t.meta||{});
+}
+
+// The agent's current activity, named by what it's doing — not the code's phase enum.
+const PHASE_VERB = {
+  planning:  "Planning the next experiment",
+  executing: "Training & evaluating on H100",
+  reviewing: "Reviewing the result",
+};
+
+function fmtLeft(h){
+  if(h==null) return "";
+  const m = Math.max(0, Math.round(h*60));
+  if(m>=60){ return `${Math.floor(m/60)}h ${String(m%60).padStart(2,"0")}m`; }
+  return `${m}m`;
+}
+
+function renderLive(live){
+  const bar = $("#live");
+  // show the strip only for a genuinely live run (fresh heartbeat), not a stale/done one
+  if(!live || !live.live || !live.run_id){ bar.classList.remove("on"); return; }
+  bar.classList.add("on");
+  // during "executing" the verb is owned by renderStage (the sub-stage); setting it
+  // here too would flash the generic verb each poll before /api/stage resolves.
+  if(live.phase!=="executing") $("#lv-verb").textContent = PHASE_VERB[live.phase];
+  $("#lv-obj").textContent  = live.node_name ? "· "+live.node_name : "";
+  const iterBudget = live.budget_unit === "iterations";
+  $("#lv-round").textContent = iterBudget
+    ? `iteration ${Math.min((live.round ?? 0)+1, live.budget_limit)}/${live.budget_limit}`
+    : "round "+String(live.round ?? 0).padStart(2,"0");
+  const left = fmtLeft(live.remaining_hours), bud = fmtLeft(live.budget_hours);
+  $("#lv-clock").innerHTML = iterBudget
+    ? `${live.budget_remaining} iterations left <span class="of">/ ${live.budget_limit} budget</span>`
+    : (left ? esc(left)+" left"+(bud?` <span class="of">/ ${esc(bud)} budget</span>`:"") : "");
+  // burn-down follows the task-selected unit
+  const frac = iterBudget && live.budget_limit
+    ? Math.max(0, Math.min(1, live.budget_used/live.budget_limit))
+    : ((live.budget_hours && live.remaining_hours!=null)
+      ? Math.max(0, Math.min(1, 1 - live.remaining_hours/live.budget_hours)) : 0);
+  $("#burn").style.width = (frac*100).toFixed(1)+"%";
+  // stall watchdog: every agent transcript silent >15min on a live run
+  const stall = $("#lv-stall");
+  if(live.stalled){
+    stall.hidden = false;
+    stall.textContent = `stalled ${fmtLeft((live.stall_s||0)/3600)} — no agent output`;
+  } else stall.hidden = true;
+}
+
+// ---- agent console ----
+let CONSOLE_AGENT = "main", CONSOLE_OPEN = true, CONSOLE_PINNED = false, FEED_SIG = "";
+const EV = { text:{cls:"think",gut:"✦"}, tool:{cls:"tool",gut:"$"}, result:{cls:"result",gut:"→"} };
+
+$("#console-bar").addEventListener("click", e=>{
+  const tab = e.target.closest(".ctab");
+  if(tab){ CONSOLE_AGENT = tab.dataset.agent; CONSOLE_PINNED = true; syncTabs(); loadFeed(true); return; }
+  CONSOLE_OPEN = !CONSOLE_OPEN;
+  $("#console").classList.toggle("open", CONSOLE_OPEN);
+  if(CONSOLE_OPEN) loadFeed(true);
+});
+function syncTabs(){
+  for(const t of document.querySelectorAll(".ctab")) t.classList.toggle("on", t.dataset.agent===CONSOLE_AGENT);
+}
+// follow whichever agent is currently working, until the user pins a tab
+function followLive(live){
+  if(CONSOLE_PINNED || !live || !live.phase) return;
+  const want = live.phase==="executing" ? "sub" : "main";
+  if(want!==CONSOLE_AGENT){ CONSOLE_AGENT = want; syncTabs(); }
+}
+async function loadFeed(force){
+  if(!CONSOLE_OPEN || !CURRENT){ return; }
+  const a = CONSOLE_AGENT, feed = $("#feed");
+  const data = await fetch(`/api/activity?agent=${a}&run=${encodeURIComponent(CURRENT)}`).then(r=>r.json()).catch(()=>null);
+  if(!data) return;
+  const sig = a+":"+(data.session||"")+":"+((data.events||[]).length);
+  if(sig===FEED_SIG && !force) return;
+  FEED_SIG = sig;
+  $("#console-meta").textContent = a+(data.session?" · "+data.session.slice(0,8):"");
+  const evs = data.events||[];
+  if(!evs.length){ feed.innerHTML = '<div class="empty" style="padding:24px;font-size:14px">no activity yet — '+esc(a)+'-agent hasn\'t started</div>'; return; }
+  const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+  feed.innerHTML = evs.map(e=>{
+    const m = EV[e.kind]||EV.text;
+    const tag = (e.kind==="tool" && e.name && e.name!=="Bash") ? `<b>${esc(e.name)}</b> ` : "";
+    return `<div class="ev ${m.cls} ${a}"><span class="gut">${m.gut}</span><span class="tx">${tag}${esc(e.text)}</span></div>`;
+  }).join("");
+  if(force || atBottom) feed.scrollTop = feed.scrollHeight;
+}
+
+// ---- sub-stage progress (data -> train -> eval, for the running node) ----
+const STAGE_ORDER = ["data","train","eval"];
+const STAGE_VERB = { data:"Building the training data", train:"Training on H100", eval:"Evaluating on H100" };
+let LAST_STAGE = null, LAST_STAGE_NODE = null;   // hold the last good stage across transient ssh misses
+function renderStage(s){
+  const stepEl = $("#lv-stage");
+  const executing = LIVEST && LIVEST.phase==="executing";
+  const node = LIVEST ? LIVEST.node_id : null;
+  if(node !== LAST_STAGE_NODE){ LAST_STAGE = null; LAST_STAGE_NODE = node; }   // drop stale on node change
+  if(!executing){ stepEl.innerHTML=""; LAST_STAGE=null; return; }
+  if(s && s.stage) LAST_STAGE = s;          // a good poll → remember it
+  s = LAST_STAGE;                            // a transient probe miss → keep showing the last stage
+  if(!s || !s.stage){ $("#lv-verb").textContent="Working on H100"; stepEl.innerHTML=""; return; }
+  $("#lv-verb").textContent = STAGE_VERB[s.stage] || "Working on H100";   // verb follows the sub-stage
+  const order = s.trains===false ? ["eval"] : STAGE_ORDER;   // eval-only nodes skip data/train
+  const cur = order.indexOf(s.stage);
+  stepEl.innerHTML = order.map((st,i)=>{
+    const cls = i<cur ? "done" : (i===cur ? "act"+(st==="eval"?" evl":"") : "");
+    return `<span class="stp ${cls}">${st}</span>`;
+  }).join('<span class="sep">→</span>');
+}
+async function tick(){
+  await loadRuns();
+  await loadTree();
+  // one monitor serves every run — the live strip / stage / console follow the SELECTED run
+  if(CURRENT){
+    const q = "run="+encodeURIComponent(CURRENT);
+    LIVEST = await fetch("/api/live?"+q).then(r=>r.json()).catch(()=>null);
+    renderLive(LIVEST);
+    followLive(LIVEST);
+    STAGE = await fetch("/api/stage?"+q).then(r=>r.json()).catch(()=>null);
+    renderStage(STAGE);
+  } else { LIVEST=null; STAGE=null; renderLive(null); renderStage(null); }
+  await loadFeed(false);
+}
+initPanZoom();
+tick();
+setInterval(tick, 4000);
+addEventListener("resize", ()=>{ if(NODES.length) render(NODES, {}); });
+</script>
+</body>
+</html>

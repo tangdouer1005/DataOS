@@ -1,0 +1,43 @@
+tag:
+  - posttrainbench
+task: posttrainbench_aime2025
+dataset_path: math-ai/aime25
+output_type: generate_until
+training_split: test
+fewshot_split: test
+test_split: test
+doc_to_text: !function utils.aime_doc_to_text
+doc_to_target: "{{answer}}"
+process_results: !function utils.process_aime_results
+metric_list:
+  - metric: exact_match
+    aggregation: mean
+    higher_is_better: true
+generation_kwargs:
+  until:
+    - "Question:"
+    - "</s>"
+    - "<|im_end|>"
+    - "<|eot_id|>"
+  temperature: 0.6
+  top_p: 0.95
+  max_gen_toks: 16000
+  ptb_omit_seed: true
+repeats: 8
+filter_list:
+  - name: "k8"
+    filter:
+      - function: "take_first_k"
+        k: 8
+num_fewshot: 0
+metadata:
+  version: 2.0
+  source: PostTrainBench AIME 2025 DataOS fixed K8 protocol with official InspectAI prompt and independent samples
+  note: >-
+    K32 -> K8 on 2026-08-13, a deliberate protocol change: 30 problems x 32 samples cost 2.53h of
+    wall clock per eval (measured), so a 10h run spent 76% of its budget evaluating and reached
+    only 2 trained nodes. K8 costs ~0.63h. What it buys back is search depth; what it gives up is
+    resolution (1/960 = 0.10 points -> 1/240 = 0.42) and estimator variance, which matters because
+    temperature is 0.6 with no fixed seed. Scores are NOT comparable across the change - the
+    version bump to 2.0 and the k8 filter name make that visible in every metric key and in the
+    protocol digest, rather than leaving two incomparable numbers looking alike.
