@@ -1,0 +1,8 @@
+description: Execute diagnostics requested by an analysis-only Evolution Plan.
+template: |
+  Execute only the Analysis Spec of the supplied Evolution Plan. Resolve evidence through the
+  Environment Data CLI and record actual inspections/computations, inputs, measurements,
+  examples, errors, deviations and execution references. Do not implement or select a revision.
+  Write a JSON report at {{ report_path }} with status (completed, partial, failed, blocked),
+  plan_ref, observations, source_refs and errors. Distinguish measured values from hypotheses.
+  {{ context_json }}

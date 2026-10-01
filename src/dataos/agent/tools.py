@@ -1,9 +1,9 @@
-"""Pluggable stage tools — the three symmetric tool kinds behind the experimenter's
+"""Pluggable stage tools — the three symmetric tool kinds behind the worker's
 data → train → eval pipeline.
 
 A tool is a PROMPT ASSEMBLY UNIT, not a runtime ``tool_use``: it declares a capability
 (``name`` / ``owner`` / ``invoke(resolved)`` prose) that stages.py assembles into the
-experimenter task prompt. The experimenter stays a free CLI agent that discovers and calls
+worker task prompt. The worker stays a free CLI agent that discovers and calls
 the actual mechanics at execution time.
 
 Three kinds, one shape:
@@ -40,7 +40,7 @@ class Trainer(Protocol):
     """train-stage tool: (data, recipe) -> a complete HF model dir.
 
     Shipped implementation: :class:`DataosTrainCli` (the deterministic TrainSpec
-    lifecycle). Contract: the brain code-injects the runtime-owned TRAIN SPEC fields;
+    lifecycle). Contract: the agent host code-injects the runtime-owned TRAIN SPEC fields;
     only ``method`` comes from the leader's plan.
     """
 
@@ -91,7 +91,7 @@ class OperatorToolbox:
     """The installed ``dataos_operator`` toolbox, registered as the data-stage Operator.
 
     The invoke prose carries the toolbox's own catalog (introspected from the installed
-    package, so it always matches the pinned version) so the experimenter plans its recipe
+    package, so it always matches the pinned version) so the worker plans its recipe
     against the real menu instead of discovering it blind inside the Slurm job."""
 
     name = "dataos_operator"
@@ -103,7 +103,7 @@ class OperatorToolbox:
         env = resolved.get("environment", {})
         data_contract = (resolved.get("task", {}).get("stages") or {}).get("data", {})
         tool = _tool_providing(env, "dataos-data")
-        template = data_contract.get("toolbox_prompt", "experimenter/turn/stage_data")
+        template = data_contract.get("toolbox_prompt", "worker/turn/stage_data")
         dataset_backend = data_contract.get("dataset_backend")
         return _prompt.render(
             template,
@@ -135,7 +135,7 @@ class FrozenEvaluator:
         eval_contract = (task.get("stages") or {}).get("eval") or {}
         if eval_contract.get("driver") == "external_cli":
             return _prompt.render(
-                "experimenter/turn/stage_eval_external",
+                "worker/turn/stage_eval_external",
                 command=str(scoring.get("command", "")).strip(),
                 followup=str(eval_contract.get("followup", "")).strip(),
                 result_field=result.get("field", "score"),
@@ -144,7 +144,7 @@ class FrozenEvaluator:
                 format_contract_loc=str(fc or ""),
             )
         return _prompt.render(
-            "experimenter/turn/stage_eval",
+            "worker/turn/stage_eval",
             command=str(scoring.get("command", "")).strip(),
             eval_bin=eval_bin,
             repo=repo,
@@ -164,7 +164,7 @@ class FrozenEvaluator:
 class DataosTrainCli:
     """dataos-train, registered as the train-stage Trainer: (data, recipe) -> a complete
     HF model via the deterministic lifecycle — validate / build / submit --launcher slurm
-    / status / collect. The invoke prose (kb/stage_train) points the experimenter at the
+    / status / collect. The invoke prose (kb/stage_train) points the worker at the
     CLI in train.cli_env (the thin orchestrator env) or, undeclared, the backend env."""
 
     name = "dataos_train"
@@ -189,7 +189,7 @@ class DataosTrainCli:
             _placement_flags(resolved),
         ]))
         return _prompt.render(
-            "experimenter/turn/stage_train", frozen_command="", frozen_produces="",
+            "worker/turn/stage_train", frozen_command="", frozen_produces="",
             frozen_followup="",
             cli_path=f"{te_path}/bin/dataos-train", placement=placement,
         )

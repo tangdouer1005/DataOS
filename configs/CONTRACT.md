@@ -1,7 +1,11 @@
 # DataOS 配置契约
 
-本文件逐字段规定 `environments/<env>/env.yaml` 与 `tasks/<task>/task.yaml` **能写什么**。设计与时序见
-`docs/runtime-contract.md`。任何 agent 通过 `src/dataos/agent/runtime_compose.py` 的 `resolve()`+`render()` 消费本契约。
+本文件规定 `environments/<env>/env.yaml` 与 `tasks/<task>/task.yaml` 的字段和命令契约。
+运行时通过 `src/dataos/agent/runtime_compose.py` 的 `resolve()` 和 `render()` 解析这些配置。
+
+这些配置属于论文的 Runtime Layer，负责部署事实和冻结任务定义。活动角色统一为 Leader、
+Evolver、Worker、Maintainer，执行与初始调查由 Worker 承担。Environment Data Layer
+保存版本化计划、实际执行和证据关系，不是这里的 `env.yaml` 部署配置。
 
 约定:类型用 `str / int / float / bool / list / map / path`;`path` 是字符串路径;命令模板是含 `{占位符}` 的
 `str`(占位符见 §3)。**秘钥本身绝不入库**,只写 key 文件路径。
@@ -21,16 +25,14 @@
 | `access.key_ref` | 否 | path | 控制面上的私钥路径(不入库);无则用默认 ssh 配置 |
 | `tools` | 是 | map | 机器预装的**通用运行时**(uv venv / conda / bare venv 皆可);**共享冻结基线(sft/rl/eval)只列通用框架/基础设施**;repo 私有工具(dataos-train/dataos-operator)只能出现在 **DataOS 派生 env**(如 `dataos_sft` = sft 基线 + repo 工具),并须配 `dataos_tools` 版本声明 |
 | `tools.<名>` | — | map | 每个运行时:`{path: <venv 或 conda prefix,须有 bin/python>, provides: [通用框架名/能力...]}`;一律按 `{path}/bin/<tool>` 调用,与环境管理器无关 |
-| `tools.<名>.dataos_tools` | 否 | map | 该 venv 预装的 repo 工具及**绑死版本**:`{train: "0.1.0", operator: "0.6.0"}`——必须等于 `src/dataos-tools/pyproject.toml` 的 version(有测试兜底);升级 = bump 版本 + 改声明 + `scripts/sync_envs.py`,此外任何 push/pull 不动 venv |
+| `tools.<名>.dataos_tools` | 否 | map | 该 venv 预装的工具及精确版本:`{dataos-tools: "0.5.10", operator: "0.10.0"}`，必须与相应包的 `pyproject.toml` 一致；更新部署工具使用 `scripts/sync_envs.py` |
 | `tools.<名>.provides` | 是 | list[str] | 该 provider 唯一提供的 CLI/能力；stage contract 的 `tool` 必须能在这里解析到恰好一个 provider |
 | `tools.<名>.root` | 外部工具必填 | path | 外部 harness checkout；命令 cwd 与 revision 校验均基于此路径 |
 | `tools.<名>.distribution/version/revision` | 外部工具必填 | str | 安装包名、精确版本、checkout commit；external driver 提交前逐项核验，不匹配即拒绝 |
 | `tools.<名>.profile` | 任务需要时 | path | 外部 harness 的机器 profile（例如 Curation-Bench 数据/模型/eval data 映射） |
 | `tools.<名>.env` | 否 | map[str,str] | 注入外部 harness 作业的非秘密环境变量（离线缓存、显存比例等） |
-| ~~`paths`~~ | — | — | **env 已无 paths 段**:`fixed_pool`/`deploy_root`/`runs_base` 都是 **run 级事实**(本次 run 的输入与产物位置,在 run JSON);`benchmarks` 不声明,代码拼 `{deploy_root}/configs/tasks/<task>/benchmarks` |
 | `resources` | 否 | map | 供大脑规划参考:`gpu_type` / `note` 等,自由字段 |
 | `gateway` | 否 | map | 从这台机可达的 **LLM 端点(仅连接事实)**:`{base_url, key_file}`。**不含 model**——用哪个 model / 并发是**任务**的选择(→ `task.scoring.judge`) |
-| ~~`train`~~ | — | — | **不声明,推导**:backend→env 菜单从 `tools.*.provides` 扫描得出(sft_env provides llamafactory ⇒ llamafactory→sft_env);dataos-train CLI 的位置同理(provides 含 `dataos-train` 者)。默认 backend 是代码常量,方法→env 查表在 dataos-train `env_for()` |
 | `operations` | 是 | map | **★ 操作契约**:动词 → 命令模板(见 §4) |
 | `discipline` | 是 | list[str] | **★ 硬约束**,一条一句(login 纪律、输出隔离、禁全盘扫描…) |
 
@@ -58,7 +60,14 @@
 | `scoring` | 是 | map | **★ 评分契约**(见 §5) |
 | `assets` | 否 | map | 任务自带代码/数据的相对路径:`{<名>: <相对 task 目录的路径>}`(如 `lm_eval_bridge/`) |
 | `stages` | 是 | map | `data/train/eval` 三段的显式选择；data 可内联 contract，train/eval 用 `{contract: <stage>/task.yaml}` 链接 |
-| `agent` | 否 | map | 任务协议导致的 loop/prompt 事实（是否有 investigator、baseline 形状、模型每轮从 root 还是 parent 初始化、context/turn prompt 路径）；不是搜索策略 |
+| `agent` | 否 | map | 任务协议导致的 loop/prompt 事实（Worker 是否做初始调查、baseline 形状、模型每轮从 root 还是 parent 初始化、context/turn prompt 路径）；不是搜索策略 |
+| `agent.recon` | 否 | bool | 是否执行 Worker 初始调查；默认启用，Curation-Bench 的固定外部任务可关闭 |
+| `agent.baseline.worker_brief` | 否 | str | 固定 baseline 的 Worker 执行说明；实验计划也使用 `worker_brief` |
+| `agent.context` | 否 | map | 按 `leader/evolver/worker/maintainer` 角色名配置 context 模板列表 |
+| `agent.turns` | 否 | map | 操作的 turn 模板；Worker 执行使用 `worker` 键和 `worker/turn/` 路径 |
+
+角色配置使用 `leader/evolver/worker/maintainer`，初始调查开关为 `agent.recon`，
+执行说明为 `worker_brief`，证据上下文字段为 `environment_data`。
 
 ### scoring 子字段
 | 字段 | 必填 | 类型 | 说明 |
@@ -81,12 +90,12 @@
 |---|---|---|---|
 | `{env.*}` | `env.yaml` 全字段 | **解析时**(compose.resolve) | `{env.access.host}` `{env.tools.eval_env.path}` `{env.gateway.base_url}` |
 | `{run.*}` | run-config | **解析时** | `{run.base_model}` `{run.bench}` `{run.resource.node}` `{run.runs_base}`(产物根,来自 run JSON `exec.runs_base`)`{run.fixed_pool}`(来自 run JSON `inputs.fixed_pool`)`{run.benchmarks}`(由 task 目录推导)—— 任务数据经这些 run 级/派生字段进模板,env 无 paths 段 |
-| `{ctx.*}` | 每个 experiment 运行时才知道 | **执行时**(sub-agent 自己填) | `{ctx.run_root}` `{ctx.env_path}` `{ctx.model_path}` `{ctx.eval_dir}` `{ctx.jobid}` `{ctx.script}` `{ctx.label}` `{ctx.remote}` `{ctx.local}` |
+| `{ctx.*}` | 每个 experiment 运行时才知道 | **执行时**(Worker 自己填) | `{ctx.run_root}` `{ctx.env_path}` `{ctx.model_path}` `{ctx.eval_dir}` `{ctx.jobid}` `{ctx.script}` `{ctx.label}` `{ctx.remote}` `{ctx.local}` |
 | `{task.*}` | `task.yaml` + 派生 | 解析时 | `{task.assets_root}`(= runtime 库里 task 目录的绝对根) |
 
 > 模板引擎为 **jinja2**;占位符按点号路径取值(`{env.access.host}` 等)。
 
-**规则**:`resolve()` 只填 `{env.*}/{run.*}/{task.*}`,保留 `{ctx.*}` 给 sub-agent。**`ctx.run_root` 由 agent 自选,唯一中立约束是必须落在 `{run.runs_base}` 下**(其内部布局是各 agent 自己的事;DataOS 用 `{runs_base}/{run_id}/{study}/{exp}`,但不属本契约)。`ctx.*` 完整清单见 §6。
+**规则**:`resolve()` 只填 `{env.*}/{run.*}/{task.*}`,保留 `{ctx.*}` 给 Worker。**`ctx.run_root` 由 agent 自选,唯一中立约束是必须落在 `{run.runs_base}` 下**(其内部布局是各 agent 自己的事;DataOS 用 `{runs_base}/{run_id}/{study}/{exp}`,但不属本契约)。`ctx.*` 完整清单见 §6。
 
 ---
 
@@ -121,13 +130,13 @@
 
 ---
 
-## 6. `ctx.*` 清单(执行时由 sub-agent 填)
+## 6. `ctx.*` 清单(执行时由 Worker 填)
 
 | 变量 | 含义 |
 |---|---|
 | `ctx.run_root` | 本 experiment 的 scratch 根。**中立约束:必须落在 run JSON `exec.runs_base`(模板里的 `{run.runs_base}`)下**;内部布局由各 agent 自定(DataOS 用 `{runs_base}/{run_id}/{study}/{exp}`,但 study/exp 是 DataOS 概念,不属本契约) |
 | `ctx.env_path` | `activate` 要激活的 tool 环境路径(取自 `env.tools.*` 中某个的 `path`,由 agent 按训练/评测阶段选) |
-| `ctx.script` | sub-agent 写好的 sbatch 脚本路径 |
+| `ctx.script` | Worker 写好的 sbatch 脚本路径 |
 | `ctx.jobid` | submit 返回、poll/cancel 用的作业 id |
 | `ctx.model_path` | 待评测/续训的模型目录(baseline 时 = base_model) |
 | `ctx.eval_dir` | 评测产物目录(`scoring.result.file` 相对它);**建议**(非硬性)`{run_root}/eval/{bench}_limit{N}` |
@@ -197,7 +206,7 @@ run JSON 携带**单次 run 的全部 run 级事实**(schema/校验见 `src/data
 | `budget.time_hours` | wall_clock task 是 | float | 墙钟预算(小时,>0)；只适用于 PTB 一类 wall-clock task |
 | `budget.eval_samples` | wall_clock task 否 | int | 每个 experiment 的评测样本数:`-1` = 全量(默认);`-2` = AUTO(按实验角色选:探索可用子集,候选 best 确认必须全量;report 须记录实际 limit,子集分与全量分不可比);正整数 = 固定采样数 |
 | `budget.iterations` | iterations task 是 | int | 官方实验轮数(>0)；Curation-Bench 的 seeded random baseline 占第 1 轮，失败的已激活 target 也占一轮 |
-| `agent` | 否 | map | host 侧 brain 的 code-agent CLI 选择(子字段见下;未知键报错) |
+| `agent` | 否 | map | agent host 的 code-agent CLI 选择(子字段见下;未知键报错) |
 | `monitor_port` | 否 | int | live monitor HTTP 端口(默认 `8765`;`0` = 关闭) |
 
 `agent` 子字段(全部可选):

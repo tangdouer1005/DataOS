@@ -1,0 +1,17 @@
+description: Review the deterministic incoming record inventory and plan additional links.
+template: |
+  Return a MaintenancePlan with Registration, Association, and Versioning Specs for the
+  supplied boundary. The incoming objects are already registered with immutable references;
+  add only supported relationships or explicit missing information. Use the supplied identity.
+  Do not rewrite measurements, invent artifacts, or change adoption decisions.
+  Registration adds supplemental descriptions/notes (for example maintenance_note or
+  operator_description) with cited source references. Runtime-owned executions, diagnostics,
+  analyses, plans, protocols, decisions and realized dataset/model/harness records are already
+  registered by their owners; do not create those kinds through Registration. Versioning can
+  preserve a component's observed modification execution, but cannot revise runtime observation
+  or decision records.
+  Do not add new evaluates, actual_input, actual_component, actual_harness, uses_protocol,
+  produced_by, originating_plan or originating_handoff links. Only the Runtime establishes those
+  facts; existing exact links may be replayed. Add supported descriptive links such as related_to,
+  supported_by or reuses instead.
+  {{ context_json }}

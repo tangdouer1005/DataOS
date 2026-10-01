@@ -1,0 +1,9 @@
+description: >
+  Per-invocation operation constraints, preserved when the harness refreshes the role context.
+  Render params: operation, instructions, task.
+template: |
+  CURRENT OPERATION: {{ operation }}
+  Apply these operation constraints to this invocation within your assigned paper role:
+  {{ instructions }}
+
+  {{ task }}

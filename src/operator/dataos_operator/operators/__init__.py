@@ -4,7 +4,7 @@
 
 ``__all__`` names the CATEGORIES; the operators themselves resolve by bare name through
 ``__getattr__`` (``from dataos_operator.operators import CodeCompletionFormatter``), because that
-is the second of the three namespaces experimenters reach for and it used to be the second one to
+is the second of the three namespaces workers reach for and it used to be the second one to
 fail. See :mod:`dataos_operator._lookup`.
 """
 

@@ -170,7 +170,7 @@ class LlamaFactoryBackend:
             warnings.warn(
                 f"{over:.0%} of sampled records exceed ~cutoff_len ({cutoff}) by a "
                 "chars/3 token estimate — mid-answer truncation teaches non-termination. "
-                "Raise cutoff_len or length-filter the data (see docs/training_pitfalls.md)",
+                "Raise cutoff_len or length-filter the data.",
                 stacklevel=2,
             )
 
@@ -366,7 +366,7 @@ class LlamaFactoryBackend:
             artifacts=artifacts,
             # No stage status: DataOS report.json carries ONE status, a cursor at the top level
             # that its author advances. A fragment asserting `stages.train.status` would be a
-            # second opinion on a question the stage no longer answers — and the experimenter
+            # second opinion on a question the stage no longer answers — and the worker
             # merges this verbatim, so a stray one also teaches it a shape the contract forbids.
             # What the train stage owes is here instead, under the names it owes them by.
             report_fragment={
@@ -430,4 +430,3 @@ class LlamaFactoryBackend:
             if text:
                 return text
         return ""
-

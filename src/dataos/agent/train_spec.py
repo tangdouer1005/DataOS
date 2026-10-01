@@ -1,7 +1,7 @@
 """Build the dataos-train TrainSpec JSON from the resolved runtime contract + plan.
 
-Pure dict construction — the brain does NOT import dataos_train (zero build-time
-dependency; the spec crosses the boundary as data, per runtime-contract.md §12).
+Pure dict construction — the agent host does NOT import dataos_train (zero build-time
+dependency; the spec crosses the boundary as data).
 Runtime-owned fields (base_model / run_dir / dataset.path / env) are injected HERE
 from the resolved contract — single source of truth. PLACEMENT is not among them:
 partition/qos/nodelist used to be written into a ``cluster`` block here and forwarded
@@ -19,8 +19,7 @@ from __future__ import annotations
 #: through ``method.extra``. The distinction is not cosmetic — dataos-train reasons about the
 #: typed fields (``cli.precheck_disk`` sizes the run from ``save_steps``/``save_total_limit``,
 #: for one), and a key that lands in ``extra`` still reaches LLaMA-Factory but is invisible to
-#: that reasoning. This set mirrors ``dataos_train.spec.SFT``; ``tests/agent/
-#: test_train_spec_contract.py`` fails if the two drift apart.
+#: that reasoning. This set mirrors ``dataos_train.spec.SFT``.
 _SFT_FIELDS = {
     "finetuning_type", "learning_rate", "num_train_epochs",
     "per_device_train_batch_size", "gradient_accumulation_steps", "cutoff_len",
@@ -31,8 +30,7 @@ _SFT_FIELDS = {
 # runtime-owned / redundant keys the planner must not smuggle into the method.
 # `template` is here because the chat template is NOT a knob: it is a function of the model, and
 # the model comes from the run config. A plan that could name it could break train/eval parity,
-# and one did — the 2026-08-11 gsm8k batch's top score was produced under another family's
-# template (see docs/audit-2026-08-08.md 13.2). dataos-train derives it from the model's own
+# so dataos-train derives it from the model's own
 # model_type; nothing on this side may express it.
 _STRIP = {"model_name_or_path", "stage", "do_train", "dataset", "dataset_dir",
           "output_dir", "overwrite_output_dir", "template"}

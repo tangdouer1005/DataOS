@@ -105,17 +105,31 @@ def _load_jobspec_or_build(stage: TrainStage, arg: str) -> Job:
     return _build_or_die(stage, TrainSpec.model_validate(data))
 
 
-def _backend_for_run(run_dir: str, fallback: str) -> str:
-    spec_path = Path(run_dir) / "job.json"
-    if spec_path.is_file():
+def _backend_for_run(run_dir: str, fallback: str | None = None) -> str:
+    """Use the persisted job backend, or an explicitly supplied external-job backend."""
+    for filename in ("job.json", "jobspec.json"):
+        spec_path = Path(run_dir) / filename
+        if not spec_path.is_file():
+            continue
         try:
-            return read_json(spec_path).get("backend", fallback)
-        except (OSError, json.JSONDecodeError, ValueError):
-            return fallback
-    return fallback
+            payload = read_json(spec_path)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            raise ValueError(f"Cannot read training job metadata: {spec_path}") from exc
+        backend = payload.get("backend") if isinstance(payload, dict) else None
+        if isinstance(backend, str) and backend.strip():
+            return backend
+        raise ValueError(f"Training job metadata has no valid backend: {spec_path}")
+    if isinstance(fallback, str) and fallback.strip():
+        return fallback
+    raise ValueError(
+        f"No training backend recorded in {run_dir}; restore job.json/jobspec.json "
+        "or pass --backend for an externally submitted job"
+    )
 
 
-def _finalize(handle: Handle, launcher: Any, status: Status, fallback_backend: str) -> int:
+def _finalize(
+    handle: Handle, launcher: Any, status: Status, fallback_backend: str | None = None,
+) -> int:
     backend = get_backend(_backend_for_run(handle.run_dir, fallback_backend))
     result = backend.collect(handle.run_dir)
     result.spec_id = handle.spec_id
@@ -217,7 +231,7 @@ def cmd_logs(args: argparse.Namespace) -> int:
 
 def cmd_collect(args: argparse.Namespace) -> int:
     if args.run_dir:
-        # externally-submitted jobs (e.g. via an environment layer's own sbatch): no
+        # externally-submitted jobs (e.g. via the Runtime Layer's own scheduler): no
         # handle.json exists — collect straight from the artifacts on disk.
         backend = get_backend(_backend_for_run(args.run_dir, args.backend))
         result = backend.collect(args.run_dir)
@@ -232,7 +246,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
         # yet) — surface the live status instead; --force keeps the old behavior.
         _emit({"status": st.value, "error": "job is not terminal yet; poll status, then collect"})
         return 3
-    return _finalize(handle, launcher, st, fallback_backend="dummy")
+    return _finalize(handle, launcher, st, fallback_backend=args.backend)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -363,8 +377,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--run-dir", dest="run_dir", default=None,
                    help="collect straight from a run_dir (job was submitted by an external "
                         "launcher; no handle.json)")
-    c.add_argument("--backend", default="llamafactory",
-                   help="backend for --run-dir mode when run_dir/spec.json is absent")
+    c.add_argument("--backend", default=None,
+                   help="explicit backend when the run has no job.json/jobspec.json")
     c.add_argument("--force", action="store_true", help="finalize even if not terminal")
     c.set_defaults(func=cmd_collect)
 

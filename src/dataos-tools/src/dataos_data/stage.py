@@ -37,7 +37,7 @@ class DataSpec(Spec):
     stats: str | None = None  # optional JSON the recipe writes with per-source counts
     shared_operators: str | None = None  # deployment-wide operator dir, prepended to the path
     #: Whether this script is contracted to PRODUCE the dataset. False makes it a probe: same
-    #: job shell, no output contract, nothing appended. An experimenter that wants to look at a
+    #: job shell, no output contract, nothing appended. An worker that wants to look at a
     #: pool's schema before writing its recipe has to run python on a compute node, and with no
     #: way to say "this one produces nothing" it hand-wrote an sbatch and re-derived the short
     #: TMPDIR, the offline-HF flags, the cache redirects and the venv activation this stage

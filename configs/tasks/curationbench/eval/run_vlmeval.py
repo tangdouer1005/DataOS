@@ -158,7 +158,7 @@ def main() -> int:
     parser.add_argument("--model-path", type=Path, required=True)
     parser.add_argument("--vlmeval-model")
     parser.add_argument("--judge-model")
-    parser.add_argument("--workers", type=int, default=32)
+    parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--timeout-seconds", type=int)
     parser.add_argument("--request-retries", type=int, default=1)
     args = parser.parse_args()

@@ -10,7 +10,7 @@ Scoring runs through the self-contained lm-evaluation-harness bridge, which now 
 agent-agnostic runtime repo (``DataOS-Runtime/tasks/posttrainbench/eval``, read from
 ``runtime_root`` on the exec host) — 5 deterministic benches scored in-job, 2 judge benches
 (healthbench, arenahardwriting) generated in-job then judged on the login node. This module only
-*fixes the protocol* (which benches, the sampled limit per profile); the experimenter runs the
+*fixes the protocol* (which benches, the sampled limit per profile); the worker runs the
 bridge per the runtime task contract (``task.yaml`` scoring, rendered into its prompt).
 """
 

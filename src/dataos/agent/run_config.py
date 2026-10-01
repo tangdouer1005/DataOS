@@ -1,6 +1,6 @@
-"""Single-file PTB run configuration.
+"""Run configuration for task execution.
 
-This module is the user-facing config boundary for the agent-version PTB branch.
+This module is the user-facing configuration boundary for DataOS runs.
 The JSON file describes facts needed to start a run; search strategy stays in the
 leader plan.
 """
@@ -22,8 +22,8 @@ from .config import AutoRunConfig, Budget, Criterion
 # ALL deployment/task facts live in this repo: configs/environments/<env>/env.yaml
 # (machine, tools, train backend binding, ops), configs/tasks/<task>/ (task contract +
 # eval bridge + benchmark data). A run JSON carries only run-level facts + the
-# environment/task pointers — every other fact resolves through them. There is no
-# external runtime checkout anymore. Field spec: configs/CONTRACT.md.
+# environment/task pointers — every other fact resolves through them.
+# Field spec: configs/CONTRACT.md.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFIGS_DIR = _REPO_ROOT / "configs"
 
@@ -87,7 +87,7 @@ def _validate_task_binding(*, environment: str, task: str, bench: str) -> None:
             )
 
 
-# Training backends the brain knows how to map to envs (mirrors dataos-train's backend
+# Training backends the agent host knows how to map to envs (mirrors dataos-train's backend
 # registry; method→env lookup itself happens in dataos-train's env_for).
 _BACKENDS = ("llamafactory", "verl")
 DEFAULT_BACKEND = "llamafactory"  # plan 未指明训练方法时的兜底(不是部署事实,是代码默认)
@@ -116,7 +116,7 @@ def env_menu(env: dict[str, Any]) -> dict[str, str]:
 
 def train_env_path(env: dict[str, Any]) -> str:
     """The default backend's env path (DEFAULT_BACKEND); per-method resolution is
-    dataos-train's env_for over the menu, not the brain's business."""
+    dataos-train's env_for over the menu, not the agent host's business."""
     return env_menu(env).get(DEFAULT_BACKEND, "")
 
 
@@ -138,7 +138,7 @@ def _slurm_facts(data: dict[str, Any]) -> dict[str, Any]:
 
     Not the raw block: almost everything a scheduler enforces is per-partition, and reading the
     flat block gave `debug` the `gpu` partition's node pool, time limit and allowed QOS. The
-    merge rule lives in :func:`dataos_launch.placement.partition_facts`, once, so the brain and
+    merge rule lives in :func:`dataos_launch.placement.partition_facts`, once, so the agent host and
     the launcher cannot disagree about which limits a run is under.
     """
     from dataos_launch.placement import partition_facts
@@ -198,7 +198,7 @@ def _runtime_paths(env: dict[str, Any], *, task: str, fixed_pool: str,
         "fixed_pool": fixed_pool,
         "train_env": train_env_path(env),
         "eval_env": _tool_path(env, "eval_env"),
-        # the env menu, visible to the experimenter for ad-hoc steps (data build / rl / eval)
+        # the env menu, visible to the worker for ad-hoc steps (data build / rl / eval)
         "sft_env": _tool_path(env, "sft_env"),
         "rl_env": _tool_path(env, "rl_env"),
         "train_cli_env": train_cli_path(env),
@@ -331,7 +331,7 @@ def _budget_config(task: str, value: Any) -> BudgetConfig:
 
 @dataclass(slots=True)
 class AgentCliConfig:
-    """Which code-agent CLI drives the brain's agents (host-side fact)."""
+    """Which code-agent CLI drives the agent host's agents (host-side fact)."""
 
     provider: str | None = None  # dataos_agent registry name (kimi/claude/qwen/...)
     model: str | None = None     # None = the CLI's own default model
@@ -608,7 +608,7 @@ def _positive_int(value: Any, field_name: str) -> int:
 
 def _eval_samples(value: Any, field_name: str) -> int:
     """eval size per experiment: positive int (subset), -1 (full), or -2 (auto: the
-    experimenter picks the size per experiment, default full)."""
+    worker picks the size per experiment, default full)."""
     if not isinstance(value, int) or isinstance(value, bool) or (value <= 0 and value not in (-1, -2)):
         raise ValueError(
             f"{field_name} must be a positive integer, -1 (full benchmark), or -2 (auto)"

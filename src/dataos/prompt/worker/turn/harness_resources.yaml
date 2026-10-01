@@ -1,0 +1,8 @@
+description: Resources resolved from the assigned immutable harness version.
+template: |
+  Harness resources for this invocation:
+  {{ resources_json }}
+  Use these version-local operator and pipeline files for assigned operations. When executing
+  on SSH/Slurm, copy the required files into this experiment's scratch directory and set
+  DATAOS_OPERATOR_PLUGINS there to the copied operator directory. Preserve the source harness
+  reference and file checksums. Do not modify the shared deployment or scorer.

@@ -13,7 +13,7 @@ the way ``TrainStage`` sits under a launcher.
                        does it
 
 Nothing here decides where the job runs. That was not true until 2026-08-14: ``TrainSpec``
-carried a ``cluster`` block, filled by the brain from ``env.yaml``, and it reached the launcher
+carried a ``cluster`` block, filled by the agent host from ``env.yaml``, and it reached the launcher
 by riding on the Job. It was the third hand-written copy of a rule the other two instruments
 already read from config, and it went stale in exactly the way a third copy does.
 """

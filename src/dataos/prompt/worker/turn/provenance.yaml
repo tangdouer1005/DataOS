@@ -1,0 +1,18 @@
+description: Versioned plan and harness handoff appended to runtime task.
+template: |
+  VERSIONED PLAN AND ENVIRONMENT DATA
+  Execute the assigned Task Plan version {{ plan_ref }}. Preserve this originating reference
+  in report.json. Record actual inputs, component versions, configurations, artifacts, stage
+  status, job references, diagnostic observations and deviations. Planned outputs are not
+  evidence that an artifact exists. Candidate implementation/evaluation does not authorize
+  adopting a system revision. Selection is the Evolver's separate decision.
+  Declare verified actual.component_refs (data/model/harness) at report top level. For each
+  executed stage include status, actual_configuration and actual_input_refs or actual_input_paths.
+  Declare dataset output location/fingerprint, actual starting checkpoint and trained model path,
+  and eval.model_path or eval.evaluated_model_path identifying the exact evaluated checkpoint.
+  Include eval.actual_protocol_ref after verifying the evaluator used the assigned frozen
+  protocol; retain the observed evaluator/inference configuration as evidence of that check.
+  Retain actual n_samples and limit from the evaluator; for subset runs retain sample_ids or a
+  sample_fingerprint. Diagnostic observations belong in their actual stage or a diagnostic report.
+  Omit unverified values and explain missing provenance; never copy planned facts as verification.
+  {{ context_json }}

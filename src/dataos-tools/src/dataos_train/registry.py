@@ -24,9 +24,6 @@ def register_backend(name: str, factory: Callable[[], Backend]) -> None:
 
 
 def _load_builtins() -> None:
-    from .backends.dummy import DummyBackend
-
-    _BACKENDS.setdefault("dummy", DummyBackend)
     # Real backends import torch/llamafactory/verl lazily inside build/collect, so the
     # class itself is cheap to register. A missing optional dep must not break the registry.
     try:

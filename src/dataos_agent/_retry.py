@@ -8,8 +8,8 @@ WHITELIST — anything unknown surfaces immediately, never retried into a silent
 loop) so the healing wrapper in ``agent.py`` can back off and ``resume`` the same
 session transparently.
 
-Ported from DataOS's battle-tested ``llm/net_retry.py`` (the brain's sub-agents
-run 10h experiments over these endpoints); keep the markers in sync with it.
+Ported from DataOS's archived ``llm/net_retry.py`` for Worker executors
+running 10h experiments over these endpoints.
 """
 
 from __future__ import annotations

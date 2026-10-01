@@ -3,7 +3,7 @@
 Hard rule: tokens / API keys / private keys must never land in ``plan.json`` /
 ``report.json`` / ``manifest.json`` / ``{kind}.json`` / ``project.json`` or any other
 on-disk receipt. The proper channel for secrets is the **process env** of the command
-that needs them (e.g. ``HF_TOKEN=... python run_one.py ...``) — this module is the
+that needs them (e.g. ``HF_TOKEN=... dataos run.json``) — this module is the
 safety net for configs that violate that rule, not an endorsement of putting secrets
 in configs. In-memory objects keep their raw values; only persisted copies are scrubbed.
 """

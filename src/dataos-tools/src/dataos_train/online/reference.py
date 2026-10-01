@@ -63,9 +63,8 @@ register_online_op("loss_reweight", LossReweightHook)
 class EpochSubsetSelectHook:
     """Reference ``select`` operator: keep only a leading fraction of rows from epoch 2 on.
 
-    Demonstrates the epoch-boundary decision path end to end (and doubles as its smoke
-    test): epoch 1 trains on the full dataset (pass-through), ``decide`` then narrows every
-    later epoch to the first ``fraction`` of rows.
+    Epoch 1 trains on the full dataset; ``decide`` then narrows every later epoch
+    to the first ``fraction`` of rows.
     """
 
     name = "epoch_subset_select"

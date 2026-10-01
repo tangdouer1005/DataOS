@@ -1,11 +1,13 @@
 # dataos_agent 使用指南
 
 一套接口罩住多个**成品 code-agent CLI**（claude code / kimi / qwen …）。换一家只改 `provider=`。
-设计见 [`DESIGN.md`](DESIGN.md)。
+参数与返回契约见 [API 参考](API.md)。
+DataOS Agent Layer 的 Leader、Evolver、Worker、Maintainer 共用这个驱动接口；角色身份由
+调用方的提示词和契约决定，初始调查属于 Worker 操作。
 
 ## 前提
 - 目标 CLI 已装且**已登录**：`claude` / `kimi` / `qwen` / `codex`（认证走各 CLI 自己的本地登录，本包不管 key）。
-- 随 DataOS 主仓 `uv sync` 获得——本包已并入主包（`src/dataos_agent/`，依赖仅 `pydantic`；后端走 CLI 子进程，无需各家 SDK）。
+- 在 DataOS 根目录运行 `uv sync` 安装。后端通过已安装 CLI 的子进程调用。
 
 ## 一次性：`query`
 ```python
@@ -26,7 +28,7 @@ class Plan(BaseModel):
     name: str; steps: int
 
 r = query('Output ONLY JSON: {"name":"exp","steps":3}', provider="claude", schema=Plan)
-assert isinstance(r.data, Plan) and r.data.steps == 3
+print(r.data.name, r.data.steps)
 ```
 可移植：指示 agent 把结果写成 JSON（文本或 workspace 文件），本包解析+校验，不合规抛 `OutputParseError`。
 
@@ -45,9 +47,11 @@ asyncio.run(main())
 ```
 
 ## 工具策略 `tools`
-- `tools=False` → 纯推理（不启用原生工具；给 main-agent）
-- `tools=True` → 全开、自动批准（给 sub-agent）
+- `tools=False` → 不启用原生工具
+- `tools=True` → 启用后端支持的原生工具
 - `tools=["Bash","Read"]` → 白名单
+
+工具开关与角色命名分开；按当前 Harness 的角色调用设置解析，权限另由 `permission` 控制。
 
 ## 返回 `Result`
 `text` · `data`(结构化) · `files`(workspace 产物) · `status`(done|max_steps|timeout|disconnected|error|refused) · `error` · `usage`(input/output/total + cost) · `steps` · `session_id`。
@@ -55,6 +59,6 @@ asyncio.run(main())
 ## 加一个新 provider
 新增 `src/dataos_agent/providers/<name>.py`：一个 `CliSpec` 子类（`bin` + `build_argv` + `parse_line`，可选 `finalize`）并 `register()`；在 `providers/__init__.py` 的列表里加名字。核心零改动。
 
-## 已知
-- **claude / qwen** 共用同一套 Claude-Code stream-json mapper；四家（claude/kimi/qwen/codex）真机 smoke 均通过（含结构化输出）。
+## 后端事件
+- **claude / qwen** 共用同一套 Claude-Code stream-json mapper。
 - **kimi** 的 stream-json 不报 token usage（`usage` 为 0），session_id 从 stderr 提取。

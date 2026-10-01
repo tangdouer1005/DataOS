@@ -1,12 +1,13 @@
 # 任务契约:PostTrainBench (PTB)
 # 字段规范见 DataOS-Runtime/CONTRACT.md §2。scoring 命令用 jinja2:
-#   {{ env.* }}/{{ run.* }}/{{ task.* }} 解析时填;{{ ctx.* }} sub-agent 执行时填。
+#   {{ env.* }}/{{ run.* }}/{{ task.* }} 解析时填;{{ ctx.* }} Worker 执行时填。
 # 只讲「问题是什么 + 怎么打分」;造数据/训练的解法是各 agent 私有,不在此。
 
 name: posttrainbench
 
 agent:
   budget: {unit: wall_clock}
+  endpoint: {verify_selected_path: true, failure_reference: base_model}
 
 # 三段行为全部显式选择。train/eval 各自的 task.yaml 由对应 CLI 读取；目录是否存在
 # 不再携带语义，因此给 PTB 增加 train/ 配置不会把训练意外变成冻结训练。
@@ -16,7 +17,7 @@ stages:
     driver: dataos-data
     ownership: agent
     toolbox: dataos-operator
-    toolbox_prompt: experimenter/turn/stage_data
+    toolbox_prompt: worker/turn/stage_data
     dataset_backend: record
     input: "the pool sources named in the DATA RECIPE (dirs under the fixed pool)"
     output: "{ctx.run_root}/data/sft — an HF save_to_disk dataset; the job derives LLaMA-Factory's train.json + dataset_info.json from it"

@@ -3,8 +3,7 @@
 
 For every `tools.<env>.dataos_tools` entry in configs/environments/<env>/env.yaml:
 check the installed dist version on the exec host (ssh) and, on mismatch, install the
-package from the deploy checkout (the checkout's pyproject version is pinned equal to
-the declaration by tests/agent/test_env_tools_versions.py).
+package from the deploy checkout. The checkout's package version must match the declaration.
 
 Nothing else ever mutates those venvs: version upgrades are a manual bump + this script.
 

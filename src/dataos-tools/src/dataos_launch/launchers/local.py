@@ -1,10 +1,8 @@
 """Bare-metal launcher: run the Job as a detached local subprocess.
 
-The same ``Resources`` a scheduler would enforce, enforced by the only means a bare shell has.
-``time_h`` becomes ``timeout(1)``: without it a local job had no wall-clock ceiling at all, so a
-hung eval on a workstation ran until someone noticed, while the identical Job under Slurm came
-back TIMEOUT on schedule. Placement fields (partition, QOS, node list) mean nothing here and are
-accepted and ignored, so one ``launcher_from_config`` serves both deployments.
+The job's wall-clock ceiling is enforced by a detached Python watchdog, on Linux and
+macOS alike. Placement fields (partition, QOS, node list) are accepted and ignored,
+so one ``launcher_from_config`` serves both deployments.
 """
 
 from __future__ import annotations
@@ -14,13 +12,14 @@ import shlex
 import signal
 import socket
 import subprocess
+import sys
 from contextlib import suppress
 from pathlib import Path
 
 from ..types import Handle, Job, Status
 from .base import Launcher, build_preamble, compose_launch_line
 
-#: What ``timeout`` returns when it fired; 128+SIGKILL when the child had to be killed outright.
+#: Timeout watchdog status; retain compatibility with historical SIGKILL timeout records.
 _TIMEOUT_RC = {124, 137}
 
 
@@ -36,8 +35,11 @@ class LocalLauncher(Launcher):
         rc = f"{job.run_dir}/logs/{job.job_name}.rc"
         rc_q = shlex.quote(rc)
         launch = compose_launch_line(job)
-        if job.resources.time_h:
-            launch = f"timeout --signal=TERM {int(job.resources.time_h * 3600)} {launch}"
+        watchdog = Path(__file__).with_name("_timeout.py")
+        launch = (
+            f"{shlex.quote(sys.executable)} {shlex.quote(str(watchdog))} "
+            f"{job.resources.time_h * 3600} {launch}"
+        )
         lines = [
             "#!/bin/bash",
             *build_preamble(job),
@@ -66,15 +68,15 @@ class LocalLauncher(Launcher):
         if rc.exists():
             rc.unlink()
         out = run_dir / "logs" / f"{job.job_name}.out"
-        fout = open(out, "wb")  # noqa: SIM115 - handed to the child; closed when it exits
-        proc = subprocess.Popen(
-            ["bash", str(script)],
-            cwd=job.run_dir,
-            stdout=fout,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            env={**os.environ, **job.env},
-        )
+        with open(out, "wb") as fout:
+            proc = subprocess.Popen(
+                ["bash", str(script)],
+                cwd=job.run_dir,
+                stdout=fout,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                env={**os.environ, **job.env},
+            )
         # The pid IS the job id here — it is what this launcher calls the job and what it polls.
         return self.new_handle(
             job, job_id=str(proc.pid), log_path=str(out), hostname=socket.gethostname()
@@ -100,6 +102,13 @@ class LocalLauncher(Launcher):
     def cancel(self, handle: Handle) -> None:
         with suppress(ProcessLookupError, PermissionError, ValueError):
             os.killpg(os.getpgid(int(handle.job_id)), signal.SIGTERM)
+        # A cancelled Bash can exit before recording its status. Preserve a terminal
+        # result even when its detached pid remains temporarily visible as a zombie.
+        rc = Path(handle.run_dir) / "logs" / f"{handle.job_name}.rc"
+        if not rc.exists():
+            from ..io import atomic_write_text
+
+            atomic_write_text(rc, str(128 + signal.SIGTERM) + "\n")
 
 
 def _pid_alive(job_id: str, hostname: str | None) -> bool:

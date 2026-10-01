@@ -10,20 +10,18 @@ UV="${UV:-$HOME/.local/bin/uv}"
 # FA_CONDA: reuse the exact-matching flash_attn from the source conda env. WHERE that env
 # lives is a fact about the machine, so it comes in as FA_CONDA_SFT / FA_CONDA_RL rather than
 # being written here — unset simply means "no donor", which the copy step below already handles
-# (the env stays usable on sdpa). There is no
-# prebuilt flash-attn wheel for these torch combos (2.7.4.post1 predates torch2.8) and the
-# system nvcc (13.2) mismatches torch's CUDA (12.9/12.4) so compiling fails — but each uv env
-# is pinned bit-for-bit to a conda env (py/torch/cuda/cxx11abi), so that conda env's compiled
-# flash_attn_2_cuda.so drops in and loads.
+# (the env stays usable on sdpa). A donor build must match the target environment's
+# Python, torch, CUDA and C++ ABI. Its compiled flash_attn_2_cuda.so is copied only when
+# a donor path is provided; import is checked after copying.
 case "$E" in
   eval) PY=3.12; TORCH="torch==2.9.0+cu128"; IDX="https://download.pytorch.org/whl/cu128"; FA_CONDA="" ;;
   sft)  PY=3.12; TORCH="torch==2.8.0+cu129"; IDX="https://download.pytorch.org/whl/cu129"; FA_CONDA="${FA_CONDA_SFT:-}" ;;
-  dataos_sft) PY=3.12; TORCH="torch==2.8.0+cu129"; IDX="https://download.pytorch.org/whl/cu129"; FA_CONDA="${FA_CONDA_SFT:-}" ;;  # sft 基线 + repo 工具(tools/* 本地装,版本= env.yaml dataos_tools 声明)
+  dataos_sft) PY=3.12; TORCH="torch==2.8.0+cu129"; IDX="https://download.pytorch.org/whl/cu129"; FA_CONDA="${FA_CONDA_SFT:-}" ;;  # sft 基线 + src/ 下的 DataOS 工具;版本须与 env.yaml 声明一致
   rl)   PY=3.11; TORCH="torch==2.6.0+cu124"; IDX="https://download.pytorch.org/whl/cu124"; FA_CONDA="${FA_CONDA_RL:-}" ;;
   train-cli) PY=3.12; TORCH=""; IDX=""; FA_CONDA="" ;;  # thin orchestrator env: pydantic + dataos-train only
   *) echo "unknown env $E"; exit 1 ;;
 esac
-REPO="$(cd "$ROOT/../../../.." && pwd)"   # deploy checkout root (tools/ lives there)
+REPO="$(cd "$ROOT/../../../.." && pwd)"   # deployment checkout root; workspace packages live under src/
 V="$ROOT/$E/.venv"
 echo ">>> [$E] uv venv --python $PY"
 rm -rf "$V"
@@ -38,11 +36,8 @@ else
   echo ">>> [$E] install requirements (no torch — thin env)"
   "$UV" pip install --python "$V/bin/python" -r "$ROOT/$E/requirements.txt"
 fi
-# repo 自带工具从本地 checkout 安装——版本即 env.yaml 的 dataos_tools 声明(有测试兜底)。
-# ★ 一个发行包 dataos-tools 就带齐三个 CLI(dataos-data/-train/-eval)。main 上曾漏装 eval:
-# env.yaml 的 provides 和 dataos_tools 都声明了它、task.yaml 的评测命令也调它,唯独这里没装,
-# 而老 venv 建于拆包之前自带该命令,于是分歧从未被任何一次运行暴露。四包并成一包之后,
-# "声明了却没装"在这里不再可能 —— 装的就是声明的那一个东西。
+# DataOS 工具从部署 checkout 安装;包版本须与 env.yaml 的 dataos_tools 声明一致。
+# dataos-tools 提供 dataos-data/-train/-eval 三个 CLI;dataos_sft 还安装 dataos-operator。
 case "$E" in
   dataos_sft)
     echo ">>> [$E] install repo tools from $REPO/src"

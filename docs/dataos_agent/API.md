@@ -1,13 +1,13 @@
 # API 参考
 
-对 `dataos_agent` 每个入参 / 返回字段的精确说明。速览见 [`USAGE.md`](USAGE.md)，设计见 [`DESIGN.md`](DESIGN.md)。
+对 `dataos_agent` 入参和返回字段的说明。使用示例见 [USAGE.md](USAGE.md)。
 
 ---
 
 ## 1. 入口
 
 ### `query(prompt, *, provider, schema=None, **config) -> Result`
-同步、一次性。内部起子进程跑到结束，把消息流归约成一个 `Result` 返回。
+同步、一次性。启动原生 CLI 子进程运行至结束，把消息流归约成一个 `Result` 返回。
 
 ### `aquery(prompt, *, provider, schema=None, **config) -> Result`
 `query` 的异步版，参数完全相同（`await aquery(...)`）。
@@ -34,11 +34,11 @@
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `provider` | `str` | **必填** | 后端：`"claude"` / `"kimi"` / `"qwen"` / `"fake"` / 已注册的自定义名 |
+| `provider` | `str` | **必填** | 后端：`"claude"` / `"kimi"` / `"qwen"` / `"codex"` / 已注册的自定义名 |
 | `model` | `str \| None` | `None` | 具体模型名；`None` = 用该 CLI 的默认模型 |
 | `instructions` | `str \| None` | `None` | 系统提示 / 前置指令（见 §6 各家映射；无对应 flag 的家会前置进 prompt）|
 | `effort` | `str \| None` | `None` | 思考档位（claude `--effort`、codex `-c model_reasoning_effort=<>`；未映射的家可经 `extra.args` 手动传）|
-| `tools` | `bool \| list[str]` | `True` | 原生工具策略：`True` 全开自动批准 / `["Bash","Read"]` 白名单 / `False` 纯推理（不启用工具）|
+| `tools` | `bool \| list[str]` | `True` | 原生工具策略：`True` 启用后端支持的工具 / `["Bash","Read"]` 白名单 / `False` 纯推理（不启用工具）|
 | `workspace` | `str \| None` | `None` | 子进程 `cwd`；agent 产物落这里（→ `Result.files`）|
 | `max_steps` | `int \| None` | `None` | 步数上限（映射 `--max-turns`；目前仅 claude 支持）|
 | `permission` | `str` | `"auto"` | `"auto"` = 自动批准工具调用；其它值 = 不自动批准（工具需交互/被拒）|
@@ -61,7 +61,7 @@
 | `resume` | `str` | 恢复某会话 id（`Client` 多轮时自动填；自愈重连时自动用断连前的 id；也可手动）|
 | `args` | `list[str]` | 原样附加到 CLI 命令末尾的**原生 flag**（透传各家私有参数）|
 
-`idle_timeout` 已提升为 `AgentConfig` 一级字段（不再是 extra 键）：静默看门狗——stdout
+`idle_timeout` 是 `AgentConfig` 字段：静默看门狗检测 stdout
 N 秒无任何事件 → 杀子进程并标 `status="disconnected"`，healing 层据此 backoff + resume
 重连续跑（静默 = 传输故障，不是终态超时）。
 
@@ -87,7 +87,7 @@ N 秒无任何事件 → 杀子进程并标 `status="disconnected"`，healing �
 |---|---|---|
 | `text` | `str` | 最终答案文本（权威值；来自各家的 result 事件）|
 | `data` | `Any` | 结构化载荷：给了 `schema=` 就是校验过的对象，否则 `None` |
-| `files` | `dict[str, str]` | workspace 里 agent 产生/改动的文件 `{相对路径: 内容}`（v1 暂为空 dict，接口预留）|
+| `files` | `dict[str, str]` | workspace 里 agent 产生/改动的文件 `{相对路径: 内容}`（由后端填充，可为空）|
 | `status` | `Status` | 终止原因，见 §5 |
 | `error` | `str \| None` | 失败时的错误消息（`status` 非 `done` 时）|
 | `usage` | `Usage` | token 与成本，见 §4 |
@@ -125,7 +125,7 @@ N 秒无任何事件 → 杀子进程并标 `status="disconnected"`，healing �
 |---|---|---|
 | `"done"` | 正常结束 | 后端正常返回（stop_reason=end_turn 等）|
 | `"max_steps"` | 撞步数上限 | stop_reason=max_turns/max_tokens |
-| `"timeout"` | 空闲超时 | `extra.timeout` 到点 |
+| `"timeout"` | 超时终止 | 调用预算或后端超时 |
 | `"disconnected"` | 传输中断 | 子进程崩/流断（**可重试**）|
 | `"error"` | 真错误 | 非零退出且流未解释 / result.is_error |
 | `"refused"` | 被拒 | 预留（如权限拒绝）|
@@ -153,7 +153,7 @@ N 秒无任何事件 → 杀子进程并标 `status="disconnected"`，healing �
 | `UnknownProvider` | `provider` 名未注册 |
 | `CLINotFound` | 后端 CLI 二进制不在 PATH |
 | `OutputParseError` | 给了 `schema=` 但输出里没有合法的对应 JSON |
-| `ProviderError` | 后端返回可识别的错误（预留；v1 多以 `status="error"` 表达）|
+| `ProviderError` | 后端返回可识别的错误（后端错误也可通过 `status="error"` 表达）|
 | `DisconnectError` | 传输中断（预留；以 `status="disconnected"` 表达，默认由内置自愈重连，见 §2）|
 | `DataOSAgentError` | 上述的基类，一网打尽 |
 
@@ -168,14 +168,14 @@ N 秒无任何事件 → 杀子进程并标 `status="disconnected"`，healing �
 | `prompt` | `-p <>` | `--print -p <>` | `-p <>` | 位置参数（`exec` 末尾）|
 | （流式）| `--output-format stream-json --verbose` | `--print --output-format stream-json` | `--output-format stream-json` | `exec --json`（JSONL 事件流）|
 | `model` | `--model <>` | `-m <>` | `-m <>` | `-m <>` |
-| `effort` | `--effort <>` | —（v1 未映射）| —（v1 未映射）| `-c model_reasoning_effort=<>` |
+| `effort` | `--effort <>` | —（未映射）| —（未映射）| `-c model_reasoning_effort=<>` |
 | `instructions` | `--append-system-prompt <>` | **前置进 prompt**（无 flag）| **前置进 prompt**（无 flag）| **前置进 prompt**（无 flag）|
-| `tools=list` | `--allowed-tools "<空格分隔>"` | —（前置约定）| —| —（v1 未映射）|
+| `tools=list` | `--allowed-tools "<空格分隔>"` | —（前置约定）| —| —（未映射）|
 | `tools` 真 + `permission=auto` | `--dangerously-skip-permissions` | `--print`（默认自动批准）| `--yolo` | `--dangerously-bypass-approvals-and-sandbox` |
 | `tools=False` | 不加 skip → 工具跑不了（纯推理）| 降级（print 恒自动批准）| 不加 yolo | `-s read-only` |
 | `workspace` | `cwd`（+可 `--add-dir`）| `-w <>` | `cwd` | `-C <>`（resume 子命令不接受 `-C`，续接沿用原 cwd）|
-| `max_steps` | `--max-turns <>` | —（v1 未映射）| —（v1 未映射）| —（v1 未映射）|
-| `extra.resume` | `--resume <id>` | `-S <id>` | —（v1 未映射）| 子命令 `exec resume <thread_id>` |
+| `max_steps` | `--max-turns <>` | —（未映射）| —（未映射）| —（未映射）|
+| `extra.resume` | `--resume <id>` | `-S <id>` | —（未映射）| 子命令 `exec resume <thread_id>` |
 | `extra.args` | 原样附加 | 原样附加 | 原样附加 | 原样附加 |
 | session 来源 | result 事件 | **stderr**（`kimi -r <id>`）| result 事件 | `thread.started` 的 `thread_id` |
 | usage 来源 | result 事件（含 cost）| **无**（全 0）| result 事件 | `turn.completed`（无 cost）|

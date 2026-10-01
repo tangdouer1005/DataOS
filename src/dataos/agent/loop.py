@@ -1,10 +1,9 @@
-"""Agentic autonomous loop.
+"""Four-role research loop over durable task plans and environment evidence.
 
-The old main loop exposed the tree and deterministically picked three nodes per
-round. The current loop is simpler and more agentic: Python maintains durable
-state; one persistent leader dialog proposes the next single experiment plan;
-Python validates/applies it; one experimenter executes data/train/eval; the main
-dialog reviews the report; Python writes the tree.
+The Leader plans tasks and selects their outputs. The Worker executes tasks and
+diagnostics, the Evolver proposes and validates revisions, and the Maintainer
+registers their versions and dependencies. Candidate validation consumes the same
+task budget as ordinary execution; adoption and final output selection are separate.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ from .schemas import ExperimentPlan
 
 log = logging.getLogger(__name__)
 
-_MAIN_SESSION_FILE = "main_agent_session.json"
+_LEADER_SESSION_FILE = "leader_session.json"
 _PLAN_RETRIES = 3
 _HEARTBEAT_S = 20  # how often each run rewrites its live.json heartbeat
 
@@ -222,7 +221,9 @@ def _best_model_over_project(proj):
 
 
 def _load_session(project_dir: Path) -> str | None:
-    path = project_dir / _MAIN_SESSION_FILE
+    path = project_dir / _LEADER_SESSION_FILE
+    if not path.exists():
+        path = project_dir / "main_agent_session.json"  # archived run input
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, ValueError):
@@ -235,7 +236,7 @@ def _save_session(project_dir: Path, *, session_id: str | None, phase: str, roun
     if not session_id:
         return
     atomic_write_json(
-        project_dir / _MAIN_SESSION_FILE,
+        project_dir / _LEADER_SESSION_FILE,
         {
             "session_id": session_id,
             "phase": phase,
@@ -265,11 +266,14 @@ def _recent_reviews(proj, *, limit: int = 5) -> list[dict]:
 
 def _remaining_hours(started: float, cfg: AutoRunConfig, now: float) -> float | None:
     """What the leader is told it has left — off the SAME deadline the stop check and the
-    experiment launcher use, so the three can never disagree. Reading it off an uncapped
-    credit is how the leader kept planning experiments the launcher would refuse to run."""
+    experiment launcher use, including consumption persisted from earlier invocations."""
     if cfg.budget.max_wall_clock_s is None:
         return None
     credit = runtime._queue_wait_s(cfg)
+    account = getattr(cfg, "wall_clock_account", None)
+    if account is not None:
+        account.checkpoint(now=now, queue_credit_s=credit)
+        credit = account.state["queue_exempt_s_this_invocation"]
     deadline = _budget.credited_deadline(
         started_at=started, budget=cfg.budget, queue_credit_s=credit
     )
@@ -290,7 +294,7 @@ def _full_eval_size(cfg: AutoRunConfig) -> int | None:
     ``74.00@200/1319`` instead of a bare ``@200``. ``None`` until round 0 has landed.
 
     Read through the schema rather than off a raw key: the baseline report has TWO producers (the
-    experimenter's contract and the investigator's recon prompt) and this reader was written
+    worker's contract and the reconnaissance worker's recon prompt) and this reader was written
     against only the second one's spelling. Moving the field into the schema without moving this
     reader would have silently returned ``None`` here, dropping the ``/1319`` denominator — the one
     guard against a subset score being read as comparable (audit 15.4).
@@ -349,7 +353,7 @@ def _load_recon(project_dir: Path) -> dict | None:
 def _recon_context(recon: dict | None, *, recon_path: Path) -> dict | None:
     """The recon view for the leader's context bundle — EVERY round the same shape.
 
-    What the leader can act on: the investigator's shortlist (already filtered against the eval
+    What the leader can act on: the reconnaissance worker's shortlist (already filtered against the eval
     contract), the ids that ``_validate_plan`` will accept, and the target shape its data recipe
     has to render toward. The annotated per-source profile table is never inlined: it runs to
     tens of thousands of characters, and inlining it once into a persistent dialog is the worst
@@ -358,7 +362,7 @@ def _recon_context(recon: dict | None, *, recon_path: Path) -> dict | None:
     reach past the shortlist.
 
     ``parser`` is dropped from the contract: it names the scorer's function and file:line, which
-    only whoever re-checks built targets against it can use — that is the experimenter."""
+    only whoever re-checks built targets against it can use — that is the worker."""
     if not recon:
         return recon
     contract = {k: v for k, v in (recon.get("eval_format_contract") or {}).items()
@@ -367,7 +371,7 @@ def _recon_context(recon: dict | None, *, recon_path: Path) -> dict | None:
     return {
         "eval_format_contract": contract or None,
         "baseline_diagnosis": recon.get("baseline_diagnosis"),
-        # the investigator's shortlist: small, already judged against the eval contract, and the
+        # the reconnaissance worker's shortlist: small, already judged against the eval contract, and the
         # intended starting point for every plan
         "candidate_sources": recon.get("candidate_sources"),
         # every id _validate_plan accepts — the leader needs these to reach past the shortlist,
@@ -375,7 +379,7 @@ def _recon_context(recon: dict | None, *, recon_path: Path) -> dict | None:
         "legal_source_ids": [p.get("source") for p in profiles if p.get("source")],
         "recon_path": str(recon_path),
         "note": (
-            "candidate_sources is the investigator's shortlist, filtered against the eval "
+            "candidate_sources is the reconnaissance worker's shortlist, filtered against the eval "
             "contract — plan over it. Any id in legal_source_ids is also accepted; the full "
             "annotated profiles (stats, real samples, per-source notes) are in recon_path, so "
             "read that file before reaching past the shortlist."
@@ -508,7 +512,7 @@ def _validate_plan(
     # Gate ②: every planned source must be one RECON profiled, and domain-relevant. The
     # DIRTY-format rejection was removed (2026-07-14, per user): off-format data may still teach
     # the model useful signal, and blocking it hard-crashed runs when the pool had no HIGH source.
-    # RECON still profiles sources (raw stats + investigator notes) as INFO for the
+    # RECON still profiles sources (raw stats + reconnaissance worker notes) as INFO for the
     # leader — nothing here forbids any source. Skipped when recon has no profiles.
     profiles = {p.get("source"): p for p in (recon or {}).get("source_profiles", [])
                 if isinstance(p, dict) and p.get("source")}
@@ -547,7 +551,7 @@ def _spec_from_node(node: dict, eval_cfg: dict, cfg: AutoRunConfig) -> dict:
         "eval_limit": plan.get("eval_limit"),  # the leader's pick in auto mode; None in fixed
         "hypothesis": plan.get("hypothesis", ""),
         "expected_signal": plan.get("expected_signal", ""),
-        "subagent_brief": plan.get("subagent_brief", ""),
+        "worker_brief": plan.get("worker_brief", plan.get("subagent_brief", "")),
         "iteration": node.get("iteration"),
         "max_iterations": cfg.budget.max_rounds,
         "suite_dir": node.get("suite_dir"),
@@ -562,17 +566,32 @@ def _finish(proj, reason: str, best: dict | None, rounds: int, events: list, tre
     from dataos.core.ids import _utc_now_iso
 
     final_model = None
-    node = tree.best_node() if tree is not None else None
+    research = getattr(proj, "research_state", None)
+    selection_ref = None
+    if research is not None and tree is not None:
+        node, selection_ref = research.select_task_output(tree, invoke=False)
+    else:
+        node = tree.best_node() if tree is not None else None
+    endpoint = None
+    if research is not None and tree is not None:
+        from .endpoint import record_endpoint
+
+        endpoint = record_endpoint(research, tree, node, selection_ref)
+        if endpoint is not None:
+            atomic_write_json(Path(proj.project_dir) / "endpoint.json", endpoint)
+            if endpoint["status"] == "failed":
+                node = None
     if node is not None:
         final_model = {
             "final_model": node.get("model_path"),
             "score": node.get("score"),
             "node": node.get("id"),
             "depth": node.get("depth"),
-            "source": "best_over_tree",
+            "source": "leader_task_selection" if selection_ref else "best_over_tree",
+            "selection_ref": selection_ref,
             "declared_at": _utc_now_iso(),
         }
-    else:
+    elif research is None:
         chosen = _best_model_over_project(proj)
         if chosen:
             score, sid, name, mpath = chosen
@@ -586,18 +605,60 @@ def _finish(proj, reason: str, best: dict | None, rounds: int, events: list, tre
             }
     if final_model:
         atomic_write_json(Path(proj.project_dir) / "final_model.json", final_model)
+    elif research is not None:
+        (Path(proj.project_dir) / "final_model.json").unlink(missing_ok=True)
     return {
         "project_id": proj.id,
         "stop_reason": reason,
         "rounds_completed": rounds,
         "best": best,
         "final_model": final_model,
+        "endpoint": endpoint,
         "events": events,
         "summary": proj.summary(),
     }
 
 
 def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
+    """Open one invocation against the persistent total task budget."""
+    cfg.workspace = os.path.abspath(cfg.workspace)
+    budget_path = Path(cfg.workspace) / cfg.project_id / "budget_state.json"
+    if cfg.budget.max_wall_clock_s is None:
+        if budget_path.exists():
+            raise ValueError("The task budget changed on resume; use a fresh project for a new budget")
+        cfg.wall_clock_account = None
+        return _run_auto(cfg, _clock=_clock)
+    account = _budget.WallClockAccount(budget_path, cfg.budget, now=_clock(), clock=_clock)
+    cfg.wall_clock_account = account
+    runtime.set_invocation_wall_start(account.state["invocation_wall_start"])
+    account.start_heartbeat(lambda: runtime._queue_wait_s(cfg))
+    budget_context = {}
+    try:
+        try:
+            result = _run_auto(cfg, _clock=_clock, _budget_context=budget_context)
+        except _budget.BudgetExhausted as exc:
+            if not budget_context:
+                raise
+            proj, tree = budget_context["project"], budget_context["tree"]
+            events = budget_context["events"]
+            tree.save()  # record_task may have stored actual refs before its Maintainer timed out
+            stop = proj.research_state.store.register("budget-stop", "budget_stop", {
+                "status": "stopped", "reason": "budget:wall_clock", "error": str(exc),
+                "consumed_s": account.state["consumed_s"],
+                "max_wall_clock_s": account.budget.max_wall_clock_s,
+            })
+            events.append({"stop_reason": "budget:wall_clock", "budget_stop_ref": stop.ref})
+            rounds = len(_reviewed_studies(proj))
+            _publish_live(cfg, round_idx=rounds, phase="done",
+                          started=account.started_at, now=_clock())
+            result = _finish(proj, "budget:wall_clock", _global_best(proj), rounds, events, tree)
+    finally:
+        account.close()
+    result["budget_accounting"] = dict(account.state)
+    return result
+
+
+def _run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic, _budget_context=None) -> dict[str, Any]:
     """Run the agentic tree loop until the task-selected budget is spent."""
 
     import dataos
@@ -607,6 +668,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
     from .planner import next_plan
     from .reviewer import review_result
     from .state_tree import TreeState
+    from .research import ResearchState
 
     cfg.workspace = os.path.abspath(cfg.workspace)
     log, log_path = setup_run_logging(cfg.workspace, cfg.project_id)
@@ -624,7 +686,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
     proj.set_goal(
         goal=cfg.goal or None,
         instruct=cfg.instruct or None,
-        mode="agentic_main_dialog",
+        mode="agentic_leader_dialog",
         success_criterion=cfg.criterion.as_dict(),
         budget=cfg.budget.as_dict(),
     )
@@ -637,6 +699,12 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
     catalog = _safe_catalog(data_stage.get("dataset_backend")) if has_operator_toolbox else []
     base_model = cfg.h100_base_model or cfg.base_model_id or "base"
     tree = TreeState.load(proj.project_dir, base_model)
+    research = ResearchState(cfg, Path(proj.project_dir), eval_cfg)
+    proj.research_state = research
+    root = tree.get(tree.root_id)
+    root["component_refs"] = research.root_refs
+    root["variant_ref"] = research.store.latest("variant.n0000").ref
+    tree.save()
 
     # persist the operator catalog once per run — later rounds just point at the file
     # (the leader has a shell; everything it needs must be queryable, not memorized)
@@ -645,16 +713,23 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
     catalog_path = Path(proj.project_dir) / "operator_catalog.json"
     atomic_write_json(catalog_path, _summarize_catalog(catalog))
 
-    main_agent = make_agent("leader", cfg)
+    account = getattr(cfg, "wall_clock_account", None)
+    started = account.started_at if account is not None else _clock()
+    cfg.agent_deadline = (
+        started + cfg.budget.max_wall_clock_s if cfg.budget.max_wall_clock_s else None
+    )
+    leader_agent = make_agent("leader", cfg)
     session_id = _load_session(Path(proj.project_dir))
     if session_id:
         log.info("leader: resuming dialog session %s", session_id)
 
-    started = _clock()
-    runtime.set_invocation_wall_start(time.time())  # anchor for queue-credit overlap
+    if account is None:
+        runtime.set_invocation_wall_start(time.time())  # current invocation queue overlap
     round_idx = len(_reviewed_studies(proj))
     best = _global_best(proj)
     events: list[dict] = []
+    if _budget_context is not None:
+        _budget_context.update(project=proj, tree=tree, events=events)
     invalid_streak = 0  # consecutive rounds whose plans never validated (skip, don't crash)
     if round_idx:
         log.info(
@@ -668,16 +743,17 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
 
     # RECON gate ①: before ANY training, force a one-shot reconnaissance so the leader plans
     # with facts (eval format contract, base failure cause, per-source quality) instead of guessing.
-    # Resume-safe: a valid recon.json on disk skips it. Skipped for the stub backend (no cluster).
+    # Resume-safe: a valid recon.json on disk skips it.
     recon = _load_recon(Path(proj.project_dir))
-    if recon is None and cfg.backend != "stub" and task_agent.get("investigator", True):
+    if (recon is None and task_agent.get("recon", True)
+        and (account is None or account.previous_consumed_s < cfg.budget.max_wall_clock_s)):
         log.info("RECON: mandatory reconnaissance before any experiment")
         _publish_live(cfg, round_idx=-1, phase="recon", started=started, now=_clock())
         recon_deadline = (
             started + cfg.budget.max_wall_clock_s if cfg.budget.max_wall_clock_s else None
         )
         try:
-            recon = roles.run_investigator(
+            recon = roles.run_recon(
                 cfg=cfg, proj=proj, catalog=catalog, deadline=recon_deadline
             )
         except Exception:
@@ -687,7 +763,15 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
 
     while True:
         now = _clock()
-        credit = 0.0 if cfg.backend == "stub" else runtime._queue_wait_s(cfg)
+        credit = runtime._queue_wait_s(cfg)
+        if account is not None:
+            account.checkpoint(now=now, queue_credit_s=credit)
+            credit = account.state["queue_exempt_s_this_invocation"]
+        cfg.agent_deadline = _budget.credited_deadline(
+            started_at=started, budget=cfg.budget, queue_credit_s=credit,
+        ) if cfg.budget.max_wall_clock_s else None
+        if hasattr(leader_agent, "deadline"):
+            leader_agent.deadline = cfg.agent_deadline
         reason = _budget.stop_reason(
             started_at=started,
             budget=cfg.budget,
@@ -730,9 +814,13 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
                 node_id=None, node_name=None, node_run_root=None,
             )
             validation_errors: list[str] | None = None
-            plan = None
+            plan = research.pending_experiment()
+            if plan is not None:
+                pending_errors = _validate_plan(plan, tree, cfg, recon)
+                if pending_errors:
+                    raise ValueError(f"Pending evolution candidate is invalid: {pending_errors}")
             baseline = task_agent.get("baseline", "model_eval")
-            if round_idx == 0 and baseline == "model_eval":
+            if plan is None and round_idx == 0 and baseline == "model_eval":
                 # FIRST experiment is ALWAYS the baseline (evaluate the base model as-is,
                 # no data, no training) — a code-fixed plan, not a leader decision: saves
                 # a plan call and the leader can't open with a non-baseline experiment.
@@ -745,9 +833,9 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
                     data={},
                     train={},
                     expected_signal="reference score for every later experiment",
-                    subagent_brief="BASELINE: evaluate the parent model directly; skip data and train.",
+                    worker_brief="BASELINE: evaluate the parent model directly; skip data and train.",
                 )
-            elif round_idx == 0 and isinstance(baseline, dict):
+            elif plan is None and round_idx == 0 and isinstance(baseline, dict):
                 log.info("round 0: task-configured baseline (no leader call)")
                 plan = ExperimentPlan(
                     parent_node_id=tree.root_id,
@@ -757,10 +845,12 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
                     data=dict(baseline.get("data") or {}),
                     train={},
                     expected_signal=str(baseline.get("expected_signal") or ""),
-                    subagent_brief=str(baseline.get("subagent_brief") or ""),
+                    worker_brief=str(
+                        baseline.get("worker_brief", baseline.get("subagent_brief")) or ""
+                    ),
                 )
             for attempt in range(1, _PLAN_RETRIES + 1):
-                if plan is not None:
+                if plan is not None and not validation_errors:
                     break
                 context = _plan_context(
                     cfg=cfg,
@@ -771,9 +861,10 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
                     now=now,
                     recon=recon,
                 )
+                context["environment_data"] = research.context()
                 log.info("round %d: asking leader for plan (attempt %d)", round_idx, attempt)
                 plan, session_id = next_plan(
-                    agent=main_agent,
+                    agent=leader_agent,
                     context=context,
                     catalog=catalog,
                     session_id=session_id,
@@ -831,6 +922,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
                 plan=plan.model_dump(),
             )
             node = tree.get(node_id)
+            research.pending_experiment(node)
             tree.save()
             log.info(
                 "round %d: + node %s parent=%s name=%s init_model=%s estimated_hours=%s",
@@ -865,6 +957,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
             report_path=exp_root / _slug(node["experiment_name"]) / "report.json",
         )
         spec = _spec_from_node(node, eval_cfg, cfg)
+        research.prepare_task(node, spec)
         if not (study.plan and study.plan.get("experiments")) or (
             (study.plan or {}).get("plan_revision", 0) != node.get("plan_revision", 0)
         ):
@@ -882,7 +975,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
 
         tree.mark_running(node_id)
         tree.save()
-        log.info("round %d: executing node %s via experimenter", round_idx, node_id)
+        log.info("round %d: executing node %s via worker", round_idx, node_id)
 
         _publish_live(
             cfg,
@@ -908,6 +1001,8 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
             else None
         )
         roles.fan_out(cfg=cfg, study_id=study_id, specs=[spec], deadline=deadline)
+        cfg.invocation_plan_ref = None
+        cfg.invocation_harness_ref = None
 
         exp_root = Path(cfg.workspace) / cfg.project_id / study_id / "experiments"
         score, eval_limit, mpath, scripts, status, report_path = _read_report(
@@ -925,6 +1020,8 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
             model_path=mpath,
             scripts=scripts,
         )
+        research.record_task(node, report_path)
+        research.assess_candidate(node)
         tree.save()
         log.info(
             "round %d: report node=%s status=%s score=%s model=%s",
@@ -948,7 +1045,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
                     node_id=node_id, node_name=node.get("experiment_name"),
                 )
                 plan, session_id = next_plan(
-                    agent=main_agent, context=context, catalog=catalog, session_id=session_id,
+                    agent=leader_agent, context=context, catalog=catalog, session_id=session_id,
                     catalog_path=str(catalog_path), template=repair_policy["plan_template"],
                 )
                 _save_session(Path(proj.project_dir), session_id=session_id,
@@ -993,6 +1090,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
             "study_digest": digest,
             "tree": tree.to_context(full_size=_full_eval_size(cfg)),
             "goal": cfg.goal or cfg.instruct,
+            "environment_data": research.context(),
         }
         log.info("round %d: asking leader for review", round_idx)
         _publish_live(
@@ -1006,7 +1104,7 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
             last_score=score,
         )
         review, session_id = review_result(
-            agent=main_agent,
+            agent=leader_agent,
             context=review_context,
             session_id=session_id,
         )
@@ -1020,6 +1118,16 @@ def run_auto(cfg: AutoRunConfig, *, _clock=time.monotonic) -> dict[str, Any]:
         study.review(conclusion=review_payload)
         tree.attach_review(node_id, review_path=str(study.review_path), review=review_payload)
         tree.save()
+        research.select_task_output(tree, selection=review.task_output_selection)
+        if review.evolution_issue and not node.get("evolution_plan_ref"):
+            try:
+                research.request_evolution(review.evolution_issue, node, tree)
+            except Exception as exc:
+                log.exception("Evolution request remains unresolved; preserving its failure")
+                research.store.register("evolution-error." + node_id, "evolution_attempt", {
+                    "status": "failed", "issue": review.evolution_issue.model_dump(),
+                    "execution_ref": node["execution_ref"], "error": str(exc),
+                })
         log.info(
             "round %d: review interpretation=%r next=%r",
             round_idx,

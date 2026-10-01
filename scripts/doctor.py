@@ -101,11 +101,11 @@ def main() -> int:
         n = torch.cuda.device_count() if torch.cuda.is_available() else 0
         print(f"[{'ok' if n else '--'}] GPU: torch 看到 {n} 张 CUDA 设备")
     else:
-        print("[--]   GPU: 未装 torch(只能跑 stub)")
+        print("[--]   GPU: 未装 torch(训练需在已配置的执行环境运行)")
 
     print()
     if ok:
-        extras = "真实训练+评估就绪" if (train_ok and has("lm_eval")) else "stub 就绪(装 [train,eval] 才能真跑)"
+        extras = "真实训练+评估就绪" if (train_ok and has("lm_eval")) else "代理主机依赖就绪(本机训练评测需安装 [train,eval])"
         print(f"OK —— {extras}")
     else:
         print("上面有问题 —— 真实实验前先修掉")

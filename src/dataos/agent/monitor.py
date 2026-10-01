@@ -57,12 +57,42 @@ LIVE = LiveState()
 
 # --- agent activity (Claude Code transcripts) -------------------------------
 # Claude Code stores each session as JSONL under ~/.claude/projects/<munged-cwd>/.
-# The leader's cwd is <workspace>/_agent/<run>/<role> (renamed main_agent->leader;
-# both probed); the experimenter runs at the repo root. We read those transcripts
-# to show what each agent is doing.
+# Current roles have isolated cwd directories under ~/.cache/dataos-agent/.
+# Historical cwd and role aliases remain readable; responses use paper role names.
 _CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+_AGENT_ROOT = Path.home() / ".cache" / "dataos-agent"
 _MSG_TYPES = ("assistant", "user")
+_ROLE_LABELS = {
+    "leader": "Leader", "evolver": "Evolver", "worker": "Worker", "maintainer": "Maintainer",
+    "worker_recon": "侦察 Worker",
+}
+_ROLE_ALIASES = {
+    "main": "leader", "main_agent": "leader", "sub": "worker", "experimenter": "worker",
+    "investigator": "worker_recon", "recon": "worker_recon",
+}
+_LEGACY_ROLE_DIRS = {
+    "leader": ("main_agent",), "worker": ("experimenter",), "worker_recon": ("investigator",),
+}
+
+
+def _activity_channel(agent: str) -> str | None:
+    if not isinstance(agent, str):
+        return None
+    channel = _ROLE_ALIASES.get(agent, agent)
+    return channel if channel in _ROLE_LABELS else None
+
+
+def _normalized_live(snapshot: dict) -> dict:
+    """Normalize explicit archived role names without rewriting source records."""
+    snapshot = dict(snapshot)
+    for key in ("agent", "role"):
+        channel = _activity_channel(snapshot.get(key))
+        if channel:
+            snapshot[key] = "worker" if channel == "worker_recon" else channel
+            if channel == "worker_recon":
+                snapshot["operation"] = "recon"
+    return snapshot
 
 
 def _munge(path) -> str:
@@ -71,25 +101,29 @@ def _munge(path) -> str:
 
 
 def _transcript_dir(workspace: Path, run_id: str, agent: str) -> Path | None:
-    if agent == "main":
-        # the role dir was renamed main_agent -> leader; probe both so old runs stay visible
-        for role_dir in ("leader", "main_agent"):
-            direct = _CLAUDE_PROJECTS / _munge(Path(workspace) / "_agent" / run_id / role_dir)
-            if direct.is_dir():
-                return direct
-    else:  # the experimenter runs at the repo root (one dir, newest session = live)
+    channel = _activity_channel(agent)
+    if channel is None:
+        return None
+    role_dirs = (channel, *_LEGACY_ROLE_DIRS.get(channel, ()))
+    candidates = [
+        _CLAUDE_PROJECTS / _munge(_AGENT_ROOT / run_id / channel / "cwd"),
+        *(_CLAUDE_PROJECTS / _munge(Path(workspace) / "_agent" / run_id / role)
+          for role in role_dirs),
+    ]
+    for direct in candidates:
+        if direct.is_dir():
+            return direct
+    # Archived Worker sessions ran from the development checkout.
+    if channel == "worker":
         direct = _CLAUDE_PROJECTS / _munge(_REPO_ROOT)
         if direct.is_dir():
             return direct
-        return None
-    if agent == "main":  # workspace abspath may differ — fall back to a run_id match
-        hits = sorted(
-            (h for pat in (f"*{_munge(run_id)}*leader", f"*{_munge(run_id)}*main-agent")
-             for h in _CLAUDE_PROJECTS.glob(pat)),
-            key=lambda p: p.stat().st_mtime,
-        )
-        return hits[-1] if hits else None
-    return None
+    hits = [
+        hit for role in role_dirs for suffix in ("", "-cwd")
+        for hit in _CLAUDE_PROJECTS.glob(f"*{_munge(run_id)}*{_munge(role)}{suffix}")
+        if hit.is_dir()
+    ]
+    return max(hits, key=lambda path: path.stat().st_mtime) if hits else None
 
 
 def _latest_transcript(directory: Path) -> Path | None:
@@ -194,37 +228,53 @@ def tee_events(path: Path, *, limit: int = 200, clip: int = 700) -> list[dict]:
     return events[-limit:]
 
 
-def _tee_file(workspace: Path, run_id: str, agent: str) -> Path | None:
-    """The dataos_agent transcript tee for this role, when the run records one."""
-    if agent == "main":
-        p = workspace / "_agent" / run_id / "leader" / "transcript.jsonl"
-        return p if p.is_file() else None
+def _tee_candidates(workspace: Path, run_id: str, channel: str) -> list[Path]:
     root = workspace / run_id
+    role_dirs = (channel, *_LEGACY_ROLE_DIRS.get(channel, ()))
+    paths = [workspace / "_agent" / run_id / role / "transcript.jsonl" for role in role_dirs]
+    if channel == "worker_recon":
+        paths.extend(root / name for name in ("worker_recon.jsonl", "investigator.jsonl"))
+    elif channel == "worker":
+        paths.extend(root.glob("round-*/experiments/*/agent.jsonl"))
+    return paths
+
+
+def _tee_file(workspace: Path, run_id: str, agent: str) -> Path | None:
+    """The latest provider-neutral activity for a role or Worker reconnaissance."""
+    channel = _activity_channel(agent)
+    if channel is None:
+        return None
     try:
-        cands = sorted(
-            root.glob("round-*/experiments/*/agent.jsonl"),
-            key=lambda p: p.stat().st_mtime,
-        )
+        cands = [path for path in _tee_candidates(workspace, run_id, channel) if path.is_file()]
+        return max(cands, key=lambda path: path.stat().st_mtime) if cands else None
     except OSError:
         return None
-    return cands[-1] if cands else None
 
 
 def activity(workspace: Path, run_id: str, agent: str) -> dict:
+    channel = _activity_channel(agent)
+    if channel is None:
+        return {"error": "unknown role"}
+    metadata = {
+        "agent": "worker" if channel == "worker_recon" else channel,
+        "label": _ROLE_LABELS[channel], "channel": channel,
+        **({"operation": "recon"} if channel == "worker_recon" else {}),
+    }
     # Preferred: the provider-neutral tee written by dataos_agent (works for every CLI).
-    tee = _tee_file(workspace, run_id, agent)
+    tee = _tee_file(workspace, run_id, channel)
     if tee is not None:
-        return {"agent": agent, "session": tee.name, "events": tee_events(tee)}
+        return {**metadata, "session": tee.name, "source": str(tee.relative_to(workspace)),
+                "events": tee_events(tee)}
     # Legacy: the CLI's own session transcripts (claude-era runs).
-    directory = _transcript_dir(workspace, run_id, agent)
+    directory = _transcript_dir(workspace, run_id, channel)
     session = _latest_transcript(directory) if directory else None
     if session is None:
-        return {"agent": agent, "events": []}
-    return {"agent": agent, "session": session.stem, "events": transcript_events(session)}
+        return {**metadata, "events": []}
+    return {**metadata, "session": session.stem, "events": transcript_events(session)}
 
 
 # --- sub-stage detection (data / train / eval) from the H100 run_root markers ---
-# We ssh in and count the dirs the experimenter's job fills in order: data/sft built,
+# We ssh in and count the dirs the Worker's job fills in order: data/sft built,
 # training started, model merged. The cluster creds stay here (not in LiveState).
 _CLUSTER: dict | None = None
 _STAGE_CACHE: dict[str, tuple[float, dict]] = {}
@@ -256,7 +306,7 @@ def _ssh_read(remote_cmd: str, timeout: int = 8) -> str | None:
 
 
 def _parse_stage(text: str | None) -> dict:
-    """Infer the experimenter's sub-stage (data / train / eval) from the marker dirs
+    """Infer the Worker's sub-stage (data / train / eval) from the marker dirs
     a run_root accumulates: data/sft built -> training started -> model merged."""
     if text is None or "PROBE_END" not in text:
         return {"reachable": False, "stage": None}  # truncated/failed probe
@@ -313,7 +363,7 @@ _HEARTBEAT_WINDOW = 45.0  # a run is "live" if its live.json beat within this ma
 def _read_live(workspace: Path, run_id: str) -> dict:
     """The run's last persisted live snapshot (heartbeat + phase + node_run_root)."""
     try:
-        return json.loads((workspace / run_id / "live.json").read_text())
+        return _normalized_live(json.loads((workspace / run_id / "live.json").read_text()))
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -329,14 +379,9 @@ _STALL_WINDOW = 900.0  # 15 min of total transcript silence on a live run -> sta
 
 
 def _stall_s(workspace: Path, run_id: str) -> float | None:
-    """Seconds since the freshest agent transcript write (any role: leader /
-    investigator / latest experimenter tee); None when the run records none.
+    """Seconds since the freshest four-role or reconnaissance Worker transcript.
     A live run with every transcript silent is wedged (CLI stall, dead stream)."""
-    paths = [
-        workspace / "_agent" / run_id / "leader" / "transcript.jsonl",
-        workspace / run_id / "investigator.jsonl",
-        *(workspace / run_id).glob("round-*/experiments/*/agent.jsonl"),
-    ]
+    paths = [path for channel in _ROLE_LABELS for path in _tee_candidates(workspace, run_id, channel)]
     mtimes = [p.stat().st_mtime for p in paths if p.is_file()]
     if not mtimes:
         return None
@@ -355,7 +400,7 @@ def write_live(workspace: Path, run_id: str) -> None:
     """Persist the in-process live snapshot + a heartbeat to <run>/live.json, so any
     monitor (this run's, another run's, or the standalone) can serve its live status.
     Cluster creds are NOT in LiveState, so nothing secret is written here."""
-    snap = LIVE.snapshot()
+    snap = _normalized_live(LIVE.snapshot())
     snap["heartbeat"] = time.time()
     path = Path(workspace) / run_id / "live.json"
     try:  # atomic: write a temp then rename, so readers never see a half-written file
@@ -441,12 +486,12 @@ def make_handler(workspace: Path):
                         live["stall_s"] = stall
                         live["stalled"] = stall is not None and stall > _STALL_WINDOW
                     return self._json(live)
-                return self._json(LIVE.snapshot())
+                return self._json(_normalized_live(LIVE.snapshot()))
             if path == "/api/activity":
                 query = parse_qs(route.query)
-                agent = (query.get("agent") or ["main"])[0]
+                agent = (query.get("agent") or ["leader"])[0]
                 run = (query.get("run") or [""])[0]
-                if agent not in ("main", "sub") or not re.fullmatch(r"[A-Za-z0-9._-]+", run):
+                if _activity_channel(agent) is None or not re.fullmatch(r"[A-Za-z0-9._-]+", run):
                     return self._json({"error": "bad params"}, 400)
                 return self._json(activity(workspace, run, agent))
             if path == "/api/stage":

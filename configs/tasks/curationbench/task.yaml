@@ -20,7 +20,7 @@ agent:
   budget:
     unit: iterations
     coordinator: suite.py
-  investigator: false
+  recon: false
   baseline:
     name: random-baseline
     hypothesis: "official Curation-Bench random selection baseline"
@@ -30,15 +30,16 @@ agent:
         - op: official_random_baseline
           params: {source: "pinned harness curation/curate.py", seed: 123}
     expected_signal: "reference accuracy for all later curation strategies"
-    subagent_brief: "Copy and run the pinned harness's default random curate.py unchanged."
+    worker_brief: "Copy and run the pinned harness's default random curate.py unchanged."
   model_initialization: root
+  output_selection: highest_normalized_mean
   context:
     leader: [curationbench/leader/context/role]
-    experimenter: [curationbench/experimenter/context/role]
+    worker: [curationbench/worker/context/role]
   turns:
     leader_plan: curationbench/leader/turn/plan
-    experimenter: curationbench/experimenter/turn/experiment
-    review_stage: curationbench/experimenter/turn/stage_review
+    worker: curationbench/worker/turn/experiment
+    review_stage: curationbench/worker/turn/stage_review
 
 stages:
   data:
@@ -47,7 +48,7 @@ stages:
     ownership: agent
     tool: datacuration-bench
     toolbox: dataos-operator
-    toolbox_prompt: curationbench/experimenter/turn/operator_toolbox
+    toolbox_prompt: curationbench/worker/turn/operator_toolbox
     dataset_backend: indexed
     input: "the external task's frozen dataset plus this node's curation strategy"
     output: "{ctx.submission_path} — the official exact-size multimodal submission"
@@ -113,7 +114,7 @@ produce:
 # EVAL 契约:只评一个模型(和 posttrainbench 同形)。driver 细节见 eval/task.yaml。
 scoring:
   evaluator: "dataos-eval external_cli driver → official datacuration-bench eval/VLMEvalKit"
-  judge: {model: qwen3.5-plus, workers: 128}
+  judge: {model: qwen3.5-27b, workers: 4}
   command: |-
     {{ env.tools.sft_env.path }}/bin/dataos-eval submit --repo {{ run.deploy_root }} --environment {{ run.environment }} --task-config {{ run.task }} --task {{ run.bench }} --model-path {ctx.model_path} --model-name {ctx.label} --output-dir {ctx.eval_dir} --run-root {ctx.run_root} --suite-dir {ctx.suite_dir} --limit -1 --gpus {{ run.resource.gpus }} --cpus {{ run.resource.cpus }}{% if run.resource.get("qos") %} --qos {{ run.resource.qos }}{% endif %}{% if run.resource.get("partition") %} --partition {{ run.resource.partition }}{% endif %}{% if run.resource.get("node") %} --nodelist {{ run.resource.node }}{% endif %}
   result:

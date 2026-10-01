@@ -1,0 +1,8 @@
+description: Assess predeclared validation criteria and select a system variant.
+template: |
+  Return an EvolutionDecision JSON for the specified completed candidate. Use the exact plan,
+  candidate, comparison, protocol and criterion identifiers. Criterion evidence must reference
+  recorded actual observations, including diagnostic evidence; a score alone does not establish
+  a causal explanation. Mark unavailable or conflicting observations as unsatisfied and retain.
+  Context:
+  {{ context_json }}

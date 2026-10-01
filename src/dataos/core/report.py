@@ -103,10 +103,8 @@ def _eval_section(evaluation: "Eval | None") -> dict[str, Any] | None:
 
 # -- reproducibility manifest -------------------------------------------------
 #
-# A per-experiment receipt that records the *recorded* half of reproducibility
-# (versions / data revision+fingerprint / config / seeds / hardware / image). The
-# *enforced* half is the pinned ``image@digest`` (env.image). Replaying the manifest in
-# that image re-runs the experiment — see ``run_one.py --replay``.
+# Per-experiment provenance: versions, data revision and fingerprint, configuration,
+# seeds, hardware and the optional deployment image.
 
 _SEED_KEYS = ("seed", "random_seed", "numpy_random_seed", "torch_random_seed", "fewshot_random_seed")
 
@@ -163,7 +161,6 @@ def build_manifest(experiment: "Experiment") -> dict[str, Any]:
         "train": _train_manifest(experiment.train),
         "eval": _eval_manifest(experiment.eval),
         "result": _result_manifest(experiment),
-        "run": _run_command(prov.image_ref(), exp_dir),
     }
 
 
@@ -217,7 +214,7 @@ def _eval_manifest(stage: Any) -> dict[str, Any]:
         "tasks": meta.get("tasks", cfg.get("tasks")),
         "num_fewshot": meta.get("num_fewshot", cfg.get("num_fewshot")),
         # prefer the effective seeds recorded by the eval runner (EvalConfig defaults included);
-        # fall back to user-set seeds in the stage config (e.g. stub eval, which has none).
+        # fall back to user-set seeds when the stage does not record a seed.
         "seeds": meta.get("seeds") or {k: cfg.get(k) for k in _SEED_KEYS if cfg.get(k) is not None},
         "headline_metric": cfg.get("headline_metric"),
         # multi-bench / external-harness provenance: what aggregated score this is, which
@@ -247,17 +244,4 @@ def _result_manifest(experiment: "Experiment") -> dict[str, Any]:
         "eval_id": evaluation.id if evaluation is not None else None,
         "score": getattr(evaluation, "score", None) if evaluation is not None else None,
         "metrics": dict(getattr(evaluation, "metrics", {}) or {}) if evaluation is not None else {},
-    }
-
-
-def _run_command(image: str | None, exp_dir: Path) -> dict[str, str]:
-    """How to replay this experiment. Default is **no docker** (uv.lock + manifest suffice);
-    docker is an *optional* second form that also pins OS/CUDA."""
-    img = image or "<image@digest>"
-    return {
-        "replay": f"python scripts/run_one.py --replay {exp_dir}/manifest.json --tol 0.3",
-        "replay_in_docker": (  # optional: pins the whole environment, not just the python layer
-            f"docker run --rm --gpus '\"device=0\"' -v <workspace>:/ws -e DATAOS_IMAGE={img} {img} "
-            "python scripts/run_one.py --replay /ws/<study>/experiments/<name>/manifest.json"
-        ),
     }

@@ -3,6 +3,11 @@
 This isolated environment does not upgrade the frozen PTB/Curation environments.
 Run: `configs/runs/ptb-bfcl-qwen38-27b-sonnet5-xhigh.json`.
 
+This is a Runtime Layer deployment profile. Task execution and initial reconnaissance belong
+to the Worker; Leader, Evolver and Maintainer consume and maintain the resulting Environment
+Data records. Its larger-model run settings below describe this deployment, not the paper's
+PTB reproduction protocol.
+
 - Agent host checkout: `/zssd/home/tangjiahui/2026/DataOS-local`, branch `release`.
 - Remote checkout: `/data/hcgu/users/tjh/dataos_agentver`, branch `release`.
 - Model: `/data2/hcgu/tjh_models/Qwen3.8-27B`.
@@ -32,7 +37,7 @@ Triton's transient launcher cache is node-local under the Slurm job's TMPDIR: sh
 this cache across eight workers on the network filesystem caused stale file handles.
 The server PATH includes its venv bin directory so installed JIT helpers such as ninja
 remain available without shell activation. Active eval handles cannot be overwritten
-by another submission; interrupted reconnaissance can resume its saved CLI session.
+by another submission; interrupted Worker reconnaissance can resume its saved CLI session.
 
 LLaMA-Factory is pinned to upstream commit `97b32d3133b501432141a82949d5c7bc4d94f23a`.
 Its source archive is staged under the preparation directory referenced by requirements.txt.

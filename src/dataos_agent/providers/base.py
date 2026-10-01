@@ -4,7 +4,7 @@ Two shapes:
   - ``CliSpec``: the common case — a code-agent CLI driven via ``_cli.run_cli``.
     A concrete provider supplies ``bin`` + ``build_argv`` + ``parse_line``.
   - ``ProviderSpec``: the bare interface (override ``stream`` directly, e.g. the
-    fake test provider).
+    custom provider).
 """
 
 from __future__ import annotations

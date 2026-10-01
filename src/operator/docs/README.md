@@ -1,9 +1,13 @@
-# 文档
+# Operator documentation
 
-这里集中放仓库说明、贡献约定、算子说明和调研记录。
+The operator framework supports reusable data transformations and observed signals used by
+DataOS Task and Evolution Plans.
 
-- [架构设计](architecture.md)：说明 core 抽象、算子目录和数据流约定。
-- [算子说明](operators.md)：汇总当前已实现的 evaluator、mapper、mixer 和 selector 的输入输出与行为。
-- [图片多模态基础算子](image_operators.md)：图片 schema、算子清单、推荐处理顺序和示例。
-- [算子贡献指南](operator_contribution.md)：说明新增算子时的最小规则。
-- [调研笔记](research/README.md)：记录论文、方法和复现计划。
+- [Architecture](architecture.md): dataset access, operator families and processing metadata.
+- [Operator interfaces](operators.md): implemented evaluators, mappers, mixers and selectors.
+- [Image operators](image_operators.md): image fields, operations and processing order.
+- [Multimodal curation](curation_operators.md): indexed datasets and Curation-Bench integration.
+
+Use `dataos_operator.catalog()` to discover the available operators and
+`dataos_operator.usage(name)` for their parameters and dependency requirements. See the
+[package README](../README.md) for installation and dataset access.

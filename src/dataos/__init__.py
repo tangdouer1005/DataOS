@@ -1,9 +1,8 @@
 """DataOS public package exports.
 
-DataOS is a library of deterministic executors; the coding agent (Claude Code)
-is the orchestrator/planner. There is no embedded LLM or planning agent and no
-one-shot ``run()`` — the five stages (plan / data / train / eval / review) are
-called imperatively.
+DataOS couples task execution and system evolution through maintained environment data.
+The four-role agent loop uses versioned pipeline plans, runtime tools and immutable
+harness snapshots. Existing artifact containers remain available as a lazy API.
 
 Public surface (all resolved lazily via PEP 562 ``__getattr__`` so that
 ``import dataos`` needs only ``datasets`` + ``dataos_operator``; torch / lm-eval

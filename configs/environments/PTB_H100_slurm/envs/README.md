@@ -1,5 +1,10 @@
 # PTB_H100_slurm uv environments
 
+These execution environments belong to the Runtime Layer. The Worker invokes their tools for
+task execution and reconnaissance; resulting plans, observations and artifact references are
+maintained in the Environment Data Layer. Role reasoning uses the separate agent-host CLI
+configuration for Leader, Evolver, Worker and Maintainer.
+
 Five isolated uv-managed venvs. The three frozen per-stage baselines are deliberately separate
 because their CUDA/torch/deps conflict (sft: py3.12 torch2.8/cu129 · rl: py3.11 torch2.6/cu124 ·
 eval: py3.12 torch2.9/cu128); on top of those, two DataOS envs: `dataos_sft` (sft baseline + the

@@ -13,7 +13,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     result = _cmd_run(args)
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False, default=str))
-    return 0
+    return 1 if (result.get("endpoint") or {}).get("status") == "failed" else 0
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -21,7 +21,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="dataos",
         description="Run the DataOS agent loop from one JSON config.",
     )
-    parser.add_argument("config", help="PTB run config JSON path")
+    parser.add_argument("config", help="task run config JSON path")
     parser.add_argument(
         "--resume",
         action="store_true",

@@ -1,6 +1,6 @@
 """Slurm launcher: sbatch render + sacct poll.
 
-Runs **locally on the cluster** (login node) — ssh/rsync stays in the DataOS deploy/sub-agent
+Runs **locally on the cluster** (login node) — ssh/rsync stays in the DataOS deploy/Worker
 layer, never inside the launcher.
 
 This is where a ``Resources`` — a claim about what the program needs — becomes a partition's

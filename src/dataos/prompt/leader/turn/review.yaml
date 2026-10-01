@@ -5,7 +5,8 @@ template: |
   Review the just-completed experiment node.
 
   Reply with ONLY a ReviewOut JSON object, grounded in the report and metrics:
-    {"interpretation": "...", "lesson": "...", "recommendation_for_future_growth": "..."}
+    {"interpretation": "...", "lesson": "...", "recommendation_for_future_growth": "...",
+     "evolution_issue": null, "task_output_selection": null}
 
   `study_digest.experiments` holds each node's report.json IN FULL — the four stages it ran
   (data / train / eval / review), each with its own status, its `fixes`, and the numbers that
@@ -44,3 +45,12 @@ template: |
   Review context:
 
   {{ context_json }}
+
+  If a concrete limitation merits system evolution, supply evolution_issue with issue,
+  objective and evidence_refs from environment_data.records. The Evolver diagnoses it and
+  selects revisions; a task score or speculative explanation alone is insufficient evidence.
+
+  Select the current task output with task_output_selection (selected_node_id, evaluation_ref,
+  reason) from completed evaluations matching the required protocol and sample count. An auto
+  probe cannot replace a full-score candidate without confirmation. This selection is separate
+  from system adoption. Leave null if no eligible checkpoint has been evaluated.

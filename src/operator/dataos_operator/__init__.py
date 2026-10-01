@@ -37,5 +37,5 @@ def __dir__() -> list[str]:
 
 # Read from the installed distribution instead of a second hand-maintained literal: this
 # constant had drifted to 0.5.0 while pyproject said 0.8.x, and `guide()` reports it to the
-# agent — so the version an experimenter saw was three minors stale. One source of truth now.
+# agent — so the version a Worker saw was three minors stale. One source of truth now.
 __version__ = _metadata.version("dataos-operator")

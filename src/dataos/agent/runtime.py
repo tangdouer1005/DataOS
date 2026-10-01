@@ -44,8 +44,7 @@ _REQUIRED_GATEWAY_KEYS = ("base_url", "key_file")  # connection facts only; judg
 
 
 def _runtime_config(cfg) -> dict:
-    """Return the runtime config (paths / cluster / gateway) with legacy fallbacks for
-    sparse test doubles. Production cfgs carry everything from configs/environments."""
+    """Return runtime deployment facts with defaults for optional configuration fields."""
     runtime = json.loads(json.dumps(getattr(cfg, "runtime_config", {}) or {}))
     paths = runtime.setdefault("paths", {})
     runtime.setdefault("cluster", {})
@@ -233,14 +232,20 @@ _INVOCATION_WALL_START: float | None = None  # wall-clock start of THIS run_auto
 
 def set_invocation_wall_start(ts: float) -> None:
     """Anchor queue-credit accounting: only queue waits overlapping THIS invocation count
-    (budget is per-invocation wall-clock; without the anchor every --resume re-credits the
-    whole history)."""
+    (prior consumption is persisted separately; otherwise every --resume re-credits the
+    whole queue history)."""
     global _INVOCATION_WALL_START
     _INVOCATION_WALL_START = ts
 
 def _queue_credit_s(rows: list[tuple[float, float]], *, since: float) -> float:
-    """Sum the [submit, wait_end] overlap with [since, +inf) over (submit, wait_end) epochs."""
-    return sum(max(0.0, end - max(sub, since)) for sub, end in rows)
+    """Union queue intervals overlapping this invocation; concurrent waits count once."""
+    intervals = sorted((max(sub, since), end) for sub, end in rows if end > max(sub, since))
+    total = 0.0
+    merged_end = since
+    for start, end in intervals:
+        total += max(0.0, end - max(start, merged_end))
+        merged_end = max(merged_end, end)
+    return total
 
 def _queue_wait_s(cfg) -> float:
     """Total Slurm queue-wait time across this run's jobs, in seconds, overlapping THIS
@@ -319,15 +324,15 @@ def _remote_eval_summaries(cfg, study_id: str, name) -> list[tuple[str, dict]]:
     Asks the exec host what is there rather than reconstructing the directory name. A checkpoint
     sweep leaves several eval dirs, an AUTO-sized eval leaves one whose tag nobody can predict from
     ``eval_limit``, and salvage only has to find A real score — newest is the best guess at the one
-    the experimenter was writing when it was cut off.
+    the worker was writing when it was cut off.
     """
     rr = _run_root(cfg, study_id, name)
     direct = shlex.quote(f"{rr}/eval/summary.json")
     nested = f"{shlex.quote(rr)}/eval/*/summary.json"
-    out = _ssh_text(cfg, f"ls -1dt {direct} {nested} 2>/dev/null")
+    out = _exec_text(cfg, f"ls -1dt {direct} {nested} 2>/dev/null")
     found: list[tuple[str, dict]] = []
-    for path in (out or "").split():
-        text = _ssh_text(cfg, f"cat {shlex.quote(path)} 2>/dev/null")
+    for path in (out or "").splitlines():
+        text = _exec_text(cfg, f"cat {shlex.quote(path)} 2>/dev/null")
         try:
             summary = json.loads(text) if text else None
         except json.JSONDecodeError:

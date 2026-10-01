@@ -7,7 +7,7 @@ mixer 4, reweighter 1) and the full dotted path works. What did not work was the
     from dataos_operator.operators import CodeCompletionFormatter        # AttributeError
     from dataos_operator.operators.mixer.concat_mixer import ConcatMixer # the only one that worked
 
-and the shortest guess is the one the experimenter contract teaches by example, because
+and the shortest guess is the one the worker contract teaches by example, because
 ``from dataos_operator import Dataset`` is the only import it shows. Three of the four runs of the
 2026-08-13 batch spent rounds rediscovering that, and one gave up a different way: it introspected
 the module and reported ``operator class unavailable for code_completion_formatter;
@@ -50,7 +50,7 @@ def operator_index() -> dict[str, str]:
 def resolve(module_name: str, name: str) -> Any:
     """The body of a module-level ``__getattr__``. Raises AttributeError like one."""
     # Only CapWords are looked up. Anything else — `__path__`, `__wrapped__`, the attributes
-    # inspection tools and pytest probe modules for — must stay a cheap miss rather than trigger
+    # inspection tools probe modules for — must stay a cheap miss rather than trigger
     # the scan that imports all 52 operator modules.
     if not name[:1].isupper():
         raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
@@ -70,7 +70,7 @@ def resolve(module_name: str, name: str) -> Any:
 def dir_with_operators(module_globals: dict[str, Any]) -> list[str]:
     """``__dir__`` that shows the operators.
 
-    The failure this is for was not an import error: an experimenter listed the module's exports,
+    The failure this is for was not an import error: a Worker listed the module's exports,
     saw ``['Dataset', '__all__', '__builtins__', ...]``, concluded the operator was unavailable and
     stopped. Introspection has to be able to answer the question the operators exist to answer.
     """

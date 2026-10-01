@@ -1,0 +1,7 @@
+description: Select the task output under the benchmark protocol, separately from evolution.
+template: |
+  Select the final task output from the eligible completed evaluations. Return a TaskSelection
+  JSON with selected_node_id, exact evaluation_ref, and reason. Compare only scores obtained
+  under the task protocol and required sample count. Select a single checkpoint. This task
+  output decision is separate from the Evolver's adoption decision.
+  {{ context_json }}

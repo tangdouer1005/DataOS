@@ -62,7 +62,7 @@ def catalog(
 ) -> str | list[dict[str, Any]]:
     """Tier-1 index: one compact line per operator — name, kind, mode, effect.
 
-    Cheap enough to drop into a planning/main-agent prompt: it answers *which
+    Cheap enough to drop into a Leader planning prompt: it answers *which
     operators exist and what each does*, not how to call them. Drill into
     :func:`usage` for a single operator's parameters and config.
 
@@ -99,7 +99,7 @@ def usage(
 ) -> str | dict[str, Any]:
     """Tier-2 detail: how to use *one* operator (params, signature, config example).
 
-    This is the view a sub-agent loads for the single operator it was assigned —
+    This is the view a Worker loads for the single operator it was assigned —
     not the whole manual. Pair it with :func:`guide` for the framework how-to.
 
     Args:
@@ -124,7 +124,7 @@ def usage(
 
 def guide() -> str:
     """Tier-0: the curated framework guide (data model, offline vs online use,
-    and the online-runtime config schema). Loaded once by a sub-agent; shipped as
+    and the online-runtime config schema). Loaded once by a Worker; shipped as
     package data so it is available from the installed wheel alone."""
     return _load_guide()
 

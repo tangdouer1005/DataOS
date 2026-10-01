@@ -1,8 +1,8 @@
-"""Declarative Stage abstraction — the single source of truth for the experimenter's
+"""Declarative Stage abstraction — the single source of truth for the worker's
 four-phase pipeline (data → train → eval → review).
 
 A Stage is a CONTRACT-AND-PRESENTATION structure, not a scheduling one: execution
-stays a single self-healing experimenter session (data+train deliberately share one
+stays a single self-healing worker session (data+train deliberately share one
 Slurm job), but the prompt capability blocks, the report.json ``stages`` skeleton,
 and the artifact expectations all derive from this one table.
 
@@ -41,7 +41,7 @@ def _train_invoke(resolved: dict, registry: _tools.ToolRegistry) -> str:
     contract = resolved.get("task", {}).get("stages", {}).get("train", {})
     if contract.get("ownership") == "frozen":
         return _prompt.render(
-            "experimenter/turn/stage_train",
+            "worker/turn/stage_train",
             frozen_command=str(contract.get("command", "")).strip(),
             frozen_produces=contract.get("produces", "the harness run_dir model"),
             frozen_followup=str(contract.get("followup", "")).strip(),
@@ -65,7 +65,7 @@ def build_stages(resolved: dict, registry: _tools.ToolRegistry | None = None) ->
     eval_contract = contracts.get("eval", {})
     task_agent = resolved.get("task", {}).get("agent") or {}
     review_template = (task_agent.get("turns") or {}).get(
-        "review_stage", "experimenter/turn/stage_review"
+        "review_stage", "worker/turn/stage_review"
     )
     external_eval = eval_contract.get("driver") == "external_cli"
     train_frozen = train_contract.get("ownership") == "frozen"

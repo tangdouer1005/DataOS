@@ -17,7 +17,7 @@ template: |
 
   The old plan's fixed mixture and no-backfill/stop-on-shortfall directives are strategy choices,
   not benchmark requirements. Explicitly revise them when necessary and explain the change in
-  data or subagent_brief; do not silently backfill while claiming the old mixture was preserved.
+  data or worker_brief; do not silently backfill while claiming the old mixture was preserved.
   Make a substantive correction to the selection constraints or allocation, not a rename,
   seed-only change or merely different prose. Update the hypothesis/expected signal if needed.
   The revised DATA stage must recheck objective capacity, exact row count and schema before TRAIN.

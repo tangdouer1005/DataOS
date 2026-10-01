@@ -12,7 +12,7 @@
     "deploy_root": "<absolute path to this DataOS checkout on the exec host>",
     "runs_base": "<absolute path where isolated DataOS/Curation suites land>",
     "resource": {
-      "gpus": 2,
+      "gpus": 1,
       "cpus": 8,
       "node": "<optional exact node pin>",
       "qos": "<one of the selected partition's qos_available>",
@@ -20,12 +20,12 @@
     }
   },
   "budget": {
-    "iterations": 11
+    "iterations": 10
   },
   "agent": {
     "provider": "codex",
     "model": "gpt-5.6-sol",
-    "effort": "high"
+    "effort": "medium"
   },
   "monitor_port": 8803
 }

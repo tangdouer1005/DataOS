@@ -4,7 +4,7 @@ description: >
 template: |
   The available operators are given to you in the task as the OPERATOR CATALOG (name / kind /
   mode / effect / params) — read it and PICK BY `effect`; do NOT assume operators that are not
-  listed. You only need the catalog to choose; the experimenter fetches each operator's exact API
+  listed. You only need the catalog to choose; the worker fetches each operator's exact API
   via `dataos_operator.usage("<name>")`, so you don't specify low-level params. How it works:
     - `mode` splits the toolbox in two:
       - `offline` (the default, data-prep): a static pipeline applied BEFORE training, left-to-

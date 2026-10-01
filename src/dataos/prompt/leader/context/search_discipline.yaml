@@ -37,7 +37,7 @@ template: |
      data — six experiments, monotonically converging and then REVERSING at the small end,
      because shrinking data moves the data distribution and the update size together and its
      limit is "no training at all" rather than the point you want. Set `save_steps` in the train
-     knobs and the experimenter scores every surviving checkpoint plus the final model and
+     knobs and the worker scores every surviving checkpoint plus the final model and
      returns the best one as this node's model. One training run buys the whole curve, where a
      data-volume sweep buys one point per training run. Four constraints, all hard:
        - FULL-PARAMETER ONLY. A LoRA checkpoint is an adapter, not a model — there is nothing to

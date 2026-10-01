@@ -11,6 +11,8 @@ transport fault (the endpoint drops the connection mid-response) it backs off
 and reconnects with ``resume=<recovered session id>``, so a long-running agent
 survives flaky endpoints transparently. Bounded by ``config.timeout`` (wall
 clock, covers reconnects) when set, and by ``config.net_retries`` otherwise.
+DataOS's internal ``shared_budget_guard`` delegates that boundary to the live
+adapter watchdog so scheduler waiting can extend a call already in progress.
 """
 
 from __future__ import annotations
@@ -107,7 +109,12 @@ async def _healing_stream(spec, config: AgentConfig, prompt: str) -> AsyncIterat
             return
 
         attempt += 1
-        if config.net_retries <= 0 or (deadline is None and attempt > config.net_retries):
+        # The adapter's shared watchdog covers reconnects even when a fixed native
+        # timeout would incorrectly charge newly accrued scheduler waiting.
+        if config.net_retries <= 0 or (
+            deadline is None and not config.extra.get("shared_budget_guard")
+            and attempt > config.net_retries
+        ):
             # reconnect budget exhausted: surface the failure, never loop silently
             if last is None:
                 last = Result(session_id=resume)

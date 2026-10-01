@@ -1,8 +1,8 @@
-# Online operators — hook protocol v1
+# Online operators
 
 Online operators interact with the **live training loop**; offline operators run upstream and
-produce static canonical data. This document is the normative contract. It is owned by
-**dataos-train** and is **backend-neutral**: backends realize hook points in their own
+produce static canonical data. The hook protocol is defined by **dataos-train** and is
+**backend-neutral**: backends realize hook points in their own
 extension layer, and payloads carry plain Python types only (no torch tensors, no
 backend objects).
 
@@ -11,8 +11,7 @@ LLaMA-Factory realization lives in `dataos_train.backends.llamafactory.ext`.
 
 ## Hook points
 
-Three hook points exist: `reweight`, `select`, `step`. (`collate` was removed — batch
-collation is backend plumbing, not an operator seam.)
+Three hook points are available: `reweight`, `select`, `step`.
 
 | Hook point | Frequency | Call shape | Purpose |
 |------------|-----------|------------|---------|
@@ -52,7 +51,7 @@ Batch keys (all plain Python types):
 | Key | Type | Meaning |
 |-----|------|---------|
 | `"losses"`      | `list[float]`      | per-sample losses from the live model |
-| `"row_indices"` | `list[int] | None` | canonical row ids (LF backend: wired via an indexed dataset/collator wrapper; `None` for rows the wrapper cannot tag) |
+| `"row_indices"` | `list[int] \| None` | canonical row ids (LF backend: wired via an indexed dataset/collator wrapper; `None` for rows the wrapper cannot tag) |
 | `"domains"`     | `None`             | reserved for domain labels |
 | `"step"`        | `int`              | global optimizer step |
 | `"epoch"`       | `int`              | current epoch (int floor) |
@@ -75,42 +74,47 @@ must not try to change the training signal.
   so no trainer state has to be rebuilt.
 - Any `interval` parameter of a select op is counted in **epochs**, not steps.
 
-### Zero-marginal-cost discipline
+### Per-batch computation
 
-An online op should cost ~nothing per step (a `reweight` op reuses losses the trainer
-already computed; it does not run extra forward passes). This discipline is a **policy of
-the ops themselves — the protocol does not enforce it**. An op that needs expensive
-scoring belongs at `select` frequency (epoch boundary), not `reweight` frequency.
+Per-batch operators reuse losses already computed by the trainer. Place expensive scoring
+at an epoch boundary through `select` to control its cost. The hook protocol exposes these
+frequencies; each operator determines its own computation.
 
 ## Model jobs (offline scoring)
 
-A **model job** is the offline sibling of an online op: instead of hooking the training
-loop, it scores a static dataset with a model (forward passes only, no training) so
-offline operators can consume per-sample signals. It is the layer-2 execution slot of the
-operator stack (model × data, once) and lives in `dataos_train.modeljob` — torch-free
-orchestration; torch enters only inside `modeljob/score_entry.py` at job time.
+A **model job** scores a static dataset with a model so offline operators can consume
+per-sample losses or gradient features. Scoring does not update the base model's weights.
+It lives in `dataos_train.modeljob`: orchestration imports no torch; the scoring entrypoint
+loads the model stack inside the execution job.
 
 Spec shape (`ModelJobSpec`, `extra="forbid"`, peer of `TrainSpec`; `interaction` is a
 discriminated union on `kind`):
 
 ```python
 {
-  "name": "l2-score",
-  "model": "/models/Qwen3-1.7B-Base",              # injected by the runtime, never the LLM
-  "dataset": {"path": "/data/curated", "format": "alpaca"},   # canonical DatasetRef
-  "interaction": {"kind": "loss", ...},                      # or {"kind": "gradient", ...}
-  "resources": {...}, "env": {...}, "cluster": {...}
+  "name": "pool-score",
+  "model": "/models/Qwen3-1.7B-Base",
+  "dataset": {"path": "/data/curated.jsonl", "format": "alpaca"},
+  "interaction": {"kind": "loss", "batch_size": 4, "max_len": 512},
+  "resources": {"nodes": 1, "gpus": 1, "cpus": 8},
+  "env": {
+    "backends": {"modeljob": "/envs/modeljob"},
+    "deploy_root": "/path/to/DATAOS"
+  }
 }
 ```
 
-CLI mirrors the train lifecycle (`submit`/`status` are deferred — the built JobSpec can be
-run directly by an external sbatch wrapper via `bash run_score.sh`):
+Validate the scoring specification, render its job and collect scores after execution:
 
 ```bash
 dataos-train modeljob-validate modeljob.json
-dataos-train modeljob-build    modeljob.json [--run-dir DIR]   # default: modeljobs/<name> next to the dataset
-dataos-train modeljob-collect  <run_dir>                       # -> ScoreResult (writes score_result.json)
+dataos-train modeljob-build modeljob.json --run-dir /runs/pool-score
+dataos-train modeljob-collect /runs/pool-score
 ```
+
+`build` returns a launcher-independent job. Execute it with the environment's launcher;
+the rendered `run_score.sh` can also be run directly in the declared scoring environment.
+`collect` writes `score_result.json`.
 
 Shared protocol:
 
@@ -133,7 +137,6 @@ Shared protocol:
 
 Per-token mean cross-entropy over the **final assistant segment only**.
 `{"batch_size": 4, "max_len": 512, "output_key": "metadata.runtime.loss"}`.
-Verified equal to HF's built-in loss within 0.001 (see docs/online_ops_validation.md).
 
 ### `kind: "gradient"` (LESS-style, arXiv 2402.04333)
 
@@ -146,10 +149,9 @@ fixed blocks. `{"projection_dim": 1024, "projection_seed": 42, "lora_r": 8, "max
 - `projection_seed` is shared by ALL candidate and target records (one projection
   matrix) — a hard constraint: per-record seeds make cosine similarities incomparable.
 - With `target` given, `score` is the cosine similarity to the mean normalized target
-  feature; without it, the projected vector's L2 norm. **`target` (D_val) must be
-  task-representative** (bench train split / few-shot), not a slice of the candidate
-  pool — see pitfall #5 in docs/training_pitfalls.md and the LESS verdict in
-  docs/online_ops_validation.md.
+  feature; without it, the projected vector's L2 norm. Use a task-representative target
+  allowed by the frozen task protocol, such as a training split. Keep held-out evaluation
+  records separate from candidate scoring and selection.
 
 Backend-neutral rules above apply unchanged: the scorer depends only on the HF
 tokenizer/model in `model`, never on a training backend.
@@ -159,10 +161,9 @@ tokenizer/model in `model`, never on a training backend.
 | Op | Hook | Params | Effect |
 |----|------|--------|--------|
 | `loss_reweight` | `reweight` | `alpha=1.0`, `clip=10.0` | factor_i ∝ (loss_i/mean)^alpha, mean-normalized — up-weights hard samples each batch |
-| `epoch_subset_select` | `select` | `fraction=0.5` | epoch 1 pass-through; from epoch 2 on, narrows to the first `fraction` of rows (also the select-path smoke op) |
+| `epoch_subset_select` | `select` | `fraction=0.5` | epoch 1 pass-through; from epoch 2 on, narrows to the first `fraction` of rows |
 
-Both live in `dataos_train/online/reference.py`, registered in-module. Real-run benefit
-matrix (no op beat random at 1.7B+LoRA+1k scale): docs/online_ops_validation.md.
+Both live in `dataos_train/online/reference.py` and register in-module.
 
 ## Discovery: in-module registry + entry points
 
@@ -182,7 +183,8 @@ my_op = "dataos_operator.online:MyOp"
 `hook_point`, `setup`, `__call__`). Resolution loads the entry point lazily, only when the
 op is named in a spec.
 
-Shipped by `dataos_operator` today (see its `integrations/dataos_train.py`):
+The `dataos_operator` integration registers the following operators through
+`integrations/dataos_train.py`:
 
 | Op | Hook | Params | Effect |
 |----|------|--------|--------|
@@ -198,31 +200,21 @@ Shipped by `dataos_operator` today (see its `integrations/dataos_train.py`):
 - A new SFT backend writes its own `ext/` in the shape of
   `backends/llamafactory/ext/`: a thin trainer patch + launch entrypoint that import the
   training stack lazily and feed `dataos_train.online`.
-- **verl is out of scope**: its online seam is reward injection (`method.reward.path`,
-  reward == eval), which is a different mechanism and not part of this protocol.
+- verl uses reward injection through `method.reward.path`; the select/reweight/step
+  protocol applies to the supported SFT extension.
 
-## Trainer-patch discipline (LLaMA-Factory)
+## LLaMA-Factory integration
 
-The LF realization is a **single-point monkeypatch** ("挂法 A"):
+The LLaMA-Factory extension binds a trainer subclass at one integration point:
 
 - `ext/entry.py` rebinds exactly one symbol —
   `llamafactory.train.sft.workflow.CustomSeq2SeqTrainer` — to a subclass built by
   `ext/trainer.py`, then delegates to LF's `run_exp`. No forked LF code.
-- **Startup assertions** run after hook resolution and before patching: the symbol must
-  exist and its `compute_loss` signature must still take `inputs`. Assertion failures
-  raise a clear "LF version drifted" error instead of silently no-oping the patch.
-- The **LF version is pinned**. The upgrade checkpoint when bumping LF is exactly two
-  things: the symbol path (`llamafactory.train.sft.workflow.CustomSeq2SeqTrainer`) and
-  the overridden `compute_loss(model, inputs, ...)` signature in `ext/trainer.py`.
-
-## DataFlex alternative — considered, not adopted
-
-[OpenDCAI/DataFlex](https://github.com/OpenDCAI/DataFlex) implements step-level dynamic
-data selection via a "pause → score → rebuild dataloader" loop inside the trainer. That
-can achieve finer-grained selection than our epoch-boundary `select`, but the
-pause/rebuild cycle restarts the dataloader mid-epoch, which is a poor fit for
-pretraining-scale (PTB) scenarios where startup and reshuffling costs dominate. We keep
-the simpler epoch-boundary `select` semantics and do not adopt DataFlex.
+- Startup validation runs after hook resolution and before patching: the symbol must
+  exist and its `compute_loss` signature must take `inputs`. An incompatible framework
+  stops before training with a version-mismatch error.
+- The deployment pins the LLaMA-Factory version. The extension depends on the trainer
+  symbol path and its `compute_loss(model, inputs, ...)` signature.
 
 ## Deployment (runtime-pinned env)
 
@@ -231,24 +223,23 @@ Online ops run inside the training job, so both `dataos_train` and the op-provid
 **installed** (entry-point discovery reads dist metadata — a bare `PYTHONPATH` checkout is
 not enough).
 
-Current arrangement (temporary): install both into the runtime-pinned env (e.g. the
-`sft_env` uv venv from DataOS-Runtime's `env.yaml`), without touching its dependency set:
+Install the repository packages into the dedicated training environment declared in
+`env.yaml`, with the framework and package dependencies provisioned by the deployment:
 
 ```bash
-{env}/bin/python -m pip install --no-deps -e /path/to/DataOS-train -e /path/to/DataOS-Operator
+uv pip install --python /envs/llamafactory/bin/python --no-deps \
+  /path/to/DATAOS/src/dataos-tools /path/to/DATAOS/src/operator
 ```
 
-`--no-deps` keeps the frozen venv's pinned versions untouched; the runtime deps each package
-actually needs at job time are already there (`pydantic` for dataos-train, `numpy` for
-dataos_operator — both come with the torch stack). Verify after install:
+The execution environment must contain the packages' declared dependencies.
+`--no-deps` preserves its pinned dependency versions. Inspect the available hooks and
+training capabilities after installation:
 
 ```bash
-{env}/bin/python -c "from dataos_train.online import resolve_online_ops; \
+/envs/llamafactory/bin/python -c "from dataos_train.online import resolve_online_ops; \
 print([h.name for h in resolve_online_ops([{'op': 'loss_reweighter'}])])"
-{env}/bin/dataos-train capabilities
+/envs/llamafactory/bin/dataos-train capabilities
 ```
 
-If `import dataos_train` fails on a missing `pydantic`, install it explicitly (it is
-inert for the training stack). Longer term, per the runtime env discipline ("frozen shared
-venvs; heterogeneous deps get their own environment"), train/op should move to a dedicated
-environment — tracked as follow-up, not blocking.
+The run's environment contract resolves this Python environment for the LLaMA-Factory
+backend. Frameworks with different dependency requirements use separate environments.

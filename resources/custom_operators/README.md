@@ -1,19 +1,23 @@
 # custom_operators — project-local DataOS operators
 
-Operators here extend the `dataos-operator` catalog **without editing or reinstalling
-the package**. They are discovered because `DATAOS_OPERATOR_PLUGINS` points at this
-directory (set in the agent-host env and exported by the PLAYBOOK before running a
-recipe on H100). Every top-level `.py` file is scanned for `DataOperator` subclasses,
-which then appear in `dataos_operator.catalog()` / `usage()` and can be used by name in
-recipes exactly like a built-in operator.
+This directory keeps reusable operator source without editing or reinstalling the
+`dataos-operator` package. A Worker can implement an operator for an Evolution Plan;
+system revisions copy the declared source into an inactive Harness snapshot for validation.
+After a recorded adoption, subsequent invocations receive the selected snapshot's plugin
+directories through invocation-local `DATAOS_OPERATOR_PLUGINS`.
+
+The plugin loader scans top-level `.py` files for `DataOperator` subclasses, which then
+appear in `dataos_operator.catalog()` / `usage()` and can be used by name in recipes.
+Every executable source in a Harness snapshot must be declared and checksummed; editing
+this source library alone does not change the active Harness.
 
 ## Why this exists
 
-When a sub-agent hits a task the 31 built-in operators can't do (e.g. "keep only rows
-whose `output` is a valid function call"), it hand-writes the logic. If that logic is
-general and worth reusing, it **sediments it here as a proper operator** — so the
-main-agent can plan it by name next time and it is reused across runs. The toolbox gets
-richer the more DataOS runs.
+When the Worker encounters a task the available operators cannot express (for example,
+keeping rows whose `output` is a valid function call), it can implement reusable logic.
+The Evolver specifies the revision and validation; the Leader can later plan with the
+adopted operator by name. The Maintainer retains its version and supporting evidence
+in the Environment Data Layer so reuse across runs keeps its provenance.
 
 ## How to add one
 

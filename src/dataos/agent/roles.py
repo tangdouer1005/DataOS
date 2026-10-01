@@ -1,19 +1,12 @@
-"""Running one ROLE to a terminal result — the experimenter and the investigator.
+"""Drive Worker task execution and initial reconnaissance to terminal results.
 
-Neither role is subordinate to the leader, and the module used to be called
-``subagent_executor`` as if one were. The call graph says otherwise: ``loop.py`` is the only
-orchestrator, and it invokes all three roles itself — the leader through
-:func:`dataos.agent.backend.system_prompt`, and these two through :func:`fan_out` and
-:func:`run_investigator`. Nothing in the leader's prompts can start an experiment; it proposes a
-plan, ``_validate_plan`` checks it, and Python applies it. So the three are peers with different
-jobs, and the old name encoded a hierarchy that no longer exists (and arguably never did).
-
-The two roles run under separate lifecycles rather than a shared one, because what "finished"
-means differs: an experimenter is done when its report.json is terminal, while the investigator is
-done when recon.json has its source profiles AND the round-0 baseline report is terminal. Both
-lifecycles ask :func:`dataos.agent.report.is_terminal` — one function, so the two cannot drift
-apart, which they had. Cluster and layout facts live in :mod:`dataos.agent.runtime`; this module
-only knows how to drive an agent.
+The four paper roles are peers coordinated by :mod:`dataos.agent.loop` and
+:mod:`dataos.agent.research`. This module owns two Worker operations: :func:`fan_out`
+executes experiments, and :func:`run_recon` gathers pool evidence and the baseline.
+An experiment finishes when its report.json is terminal; reconnaissance finishes when
+recon.json has source profiles and the round-0 baseline report is terminal. Both operations
+use :func:`dataos.agent.report.is_terminal`. Cluster and layout facts live in
+:mod:`dataos.agent.runtime`.
 
 PTB allows only ONE H100 for the whole run, so experiments run SEQUENTIALLY (never in parallel)
 under a shared single-GPU / 10h budget; ``report.json`` on disk is the source of truth.
@@ -35,18 +28,18 @@ from dataos.agent import report as report_schema
 
 from dataos import prompt as _prompt
 from dataos.agent.backend import system_prompt
-from dataos.agent.llm.config import build_agent
+from dataos.agent.llm.config import build_agent, resumed_workspace
 
 log = logging.getLogger(__name__)
 
 # Let the role run FREE within its time budget. The real bound is the per-experiment
-# DEADLINE (the timeout on each agent.run); if the experimenter stops before writing report.json
+# DEADLINE (the timeout on each agent.run); if the worker stops before writing report.json
 # the resume loop continues the SAME session. A high cap means max_turns ~never chops a live
 # experiment into artificial 150-turn pieces (which only added latency + a failure surface).
 ROLE_MAX_STEPS = 100_000
 _EXP_TIMEOUT_SMOKE_S = 2 * 3600.0  # hard per-experiment timeout: 2 h (smoke)
-_STATE_FILE = "subagent_state.json"  # on-disk name kept: the resume path reads it in every
-# archived run dir, so renaming it would strand old runs. The MODULE no longer claims a hierarchy.
+_STATE_FILE = "worker_state.json"
+_LEGACY_STATE_FILE = "subagent_state.json"  # read-only fallback for archived runs
 
 _EXEC_HOST_NETWORK_ERRORS = (
     "no route to host",
@@ -67,6 +60,9 @@ def _exp_timeout(cfg, deadline: float | None) -> float | None:
     cap = cfg.budget.max_wall_clock_s
     if cfg.ptb_profile == "smoke":
         cap = min(cap, _EXP_TIMEOUT_SMOKE_S)
+    account = getattr(cfg, "wall_clock_account", None)
+    if account is not None:
+        return max(0.0, min(cap, account.read_deadline() - time.monotonic()))
     if deadline is not None:
         return max(60.0, min(cap, deadline - time.monotonic()))
     return cap
@@ -138,7 +134,9 @@ def _wait_for_execution_host(cfg, *, deadline: float | None) -> bool:
         except Exception as exc:  # noqa: BLE001 - classify a narrow transport whitelist below
             if not any(marker in str(exc).lower() for marker in _EXEC_HOST_NETWORK_ERRORS):
                 raise
-            remaining = None if deadline is None else deadline - time.monotonic()
+            account = getattr(cfg, "wall_clock_account", None)
+            current_deadline = account.read_deadline() if account is not None else deadline
+            remaining = None if current_deadline is None else current_deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
                 return False
             if attempt == 1 or attempt % 10 == 0:
@@ -188,7 +186,7 @@ def _sweep_point(eval_dir: str, summary: dict) -> dict:
 def _stamp_measurements(*, cfg, study_id: str, name: str, report: dict) -> None:
     """Replace the eval block's numbers with the frozen harness's own, in place.
 
-    The experimenter restating ``score`` / ``limit`` / ``n_samples`` / ``stderr`` from
+    The worker restating ``score`` / ``limit`` / ``n_samples`` / ``stderr`` from
     ``summary.json`` makes it a courier of numbers that already exist in a machine-written file,
     and a courier is the wrong thing to validate — so the runtime reads the files instead. Two
     things fall out of doing it here:
@@ -197,17 +195,17 @@ def _stamp_measurements(*, cfg, study_id: str, name: str, report: dict) -> None:
       two and six checkpoints on the FULL benchmark and reported only the maximum; a champion's
       30.36 came from checkpoint 12 while its own final weights scored 28.12, and nothing
       downstream could see it. The eval dirs were on disk the whole time.
-    * the experimenter stops being asked for numbers at all. It names the eval dir it stands
+    * the worker stops being asked for numbers at all. It names the eval dir it stands
       behind (``stages.eval.summary_dir``) — a decision, since a node may have scored several
       checkpoints — and the numbers come from that dir's own summary.json. This replaces matching
-      the dirs against a score the experimenter claimed, which existed only to catch a claim the
+      the dirs against a score the worker claimed, which existed only to catch a claim the
       contract no longer invites: a score that no eval produced now has nowhere to come from.
     """
     try:
         summaries = runtime._remote_eval_summaries(cfg, study_id, name)
     except Exception as e:  # noqa: BLE001 — the exec host is an I/O boundary, not a contract
-        log.warning("experimenter[%s]: cannot read eval summaries (%s); "
-                    "leaving the experimenter's own numbers in place", name, e)
+        log.warning("worker[%s]: cannot read eval summaries (%s); "
+                    "leaving the worker's own numbers in place", name, e)
         return
     points = [_sweep_point(d, s) for d, s in summaries if _numeric_score(s) is not None]
     if not points:
@@ -219,7 +217,7 @@ def _stamp_measurements(*, cfg, study_id: str, name: str, report: dict) -> None:
     if not isinstance(eval_stage, dict):
         return
 
-    # The experimenter names the dir it stands behind; we supply what that dir measured. When it
+    # The worker names the dir it stands behind; we supply what that dir measured. When it
     # names one we do not have (a typo, a path from another node) the newest is the fallback, and
     # the mismatch is worth a line — but it is not worth refusing to stamp, because the numbers
     # from a real eval dir are still better than the nothing that would otherwise reach the leader.
@@ -229,7 +227,7 @@ def _stamp_measurements(*, cfg, study_id: str, name: str, report: dict) -> None:
         winner = points[0]  # newest
         if isinstance(declared, str) and declared:
             log.warning(
-                "experimenter[%s]: summary_dir %s is none of the %d scored eval dirs %s "
+                "worker[%s]: summary_dir %s is none of the %d scored eval dirs %s "
                 "— stamping the newest instead",
                 name, declared, len(points), [p["eval_dir"] for p in points],
             )
@@ -237,35 +235,25 @@ def _stamp_measurements(*, cfg, study_id: str, name: str, report: dict) -> None:
     eval_stage["summary_dir"] = winner["eval_dir"]
     if len(points) > 1:
         eval_stage["checkpoint_sweep"] = points
-        log.info("experimenter[%s]: %d scored eval dirs, winner %s @ %s",
+        log.info("worker[%s]: %d scored eval dirs, winner %s @ %s",
                  name, len(points), winner["score"], winner["eval_dir"])
 
 
 def _stamp_report(*, cfg, study_id: str, spec: dict, exp_dir: Path, eval_limit: int,
                   report: dict) -> dict:
-    """Attach runtime-owned provenance to any report the experimenter wrote.
+    """Attach runtime-owned provenance to any report the worker wrote.
 
     Deliberately thin. It used to stamp seven guessed paths under ``artifacts`` (19.3% of every
     report's bytes, and the leader opens none of them) and to seed ``scripts`` with empty strings,
     which is how the previous batch reported 17 scripts as ``""`` — a key whose value the runtime
-    invents is not provenance. Paths live in ``state.json`` now; a script the experimenter actually
+    invents is not provenance. Paths live in ``state.json`` now; a script the worker actually
     wrote is declared per stage, with a hash.
 
-    Two things are worth stamping, and they are worth it for opposite reasons. The model path
-    because the tree continues from it and an experimenter that trained into the standard location
-    often does not bother repeating it. The eval measurements because they are not the
-    experimenter's to report at all — see :func:`_stamp_measurements`.
+    Measurements come from the evaluator's own output. A conventional model directory is not
+    evidence that training produced a checkpoint; an omitted path remains omitted.
     """
     name = spec["name"]
     report.setdefault("id", _make_id("exp"))
-    stages = report.setdefault("stages", {})
-    if isinstance(stages, dict):
-        train = stages.get("train")
-        from .runtime_compose import task_stage_config
-
-        train_owned_by_agent = task_stage_config(cfg, "train").get("ownership") == "agent"
-        if isinstance(train, dict) and not train.get("model_path") and train_owned_by_agent:
-            train["model_path"] = runtime._paths(cfg, study_id, name, exp_dir)["model"]
     _stamp_measurements(cfg=cfg, study_id=study_id, name=name, report=report)
     return report
 
@@ -293,7 +281,7 @@ def _score_of(partial: dict) -> float | None:
 
     Salvage is the LAST-RESORT path — it exists because something already went wrong — so the
     one thing it must not do is add a second failure. It did: reading the partial unguarded, it
-    hit a leaf whose type an experimenter had filled with prose, and the ValidationError went up
+    hit a leaf whose type a Worker had filled with prose, and the ValidationError went up
     through ``fan_out``, through ``run_auto``, and out of the process. The run died with 17
     minutes of budget left, on a node that had a score, in the function whose entire purpose is
     to recover a score from a report that is not clean.
@@ -310,7 +298,7 @@ def _score_of(partial: dict) -> float | None:
 
 def _salvage_report(*, cfg, study_id: str, spec: dict, partial: dict | None,
                     error: str) -> dict | None:
-    """Rescue a COMPLETED score when the experimenter died after the eval produced one
+    """Rescue a COMPLETED score when the worker died after the eval produced one
     (CLI stall / budget cut mid-analysis) but before writing a terminal report.
 
     Two sources, in order: the partial local report.json (the contract's incremental
@@ -340,8 +328,8 @@ def _salvage_report(*, cfg, study_id: str, spec: dict, partial: dict | None,
     # and gone; a `completed` report with no review now means exactly what it looks like.
     report["status"] = "completed"
     report["salvaged"] = True
-    report["error"] = f"salvaged from {source}; the experimenter was cut off: {error}"
-    log.warning("experimenter[%s]: salvaged score=%s from %s",
+    report["error"] = f"salvaged from {source}; the worker was cut off: {error}"
+    log.warning("worker[%s]: salvaged score=%s from %s",
                 spec["name"], report_schema.read(report).score, source)
     return report
 
@@ -390,9 +378,9 @@ def _runtime_prompt_block(*, cfg, study_id: str, spec: dict, exp_dir: Path,
 
 
 def _resolved_sources(cfg, sources: list) -> list[dict]:
-    """The planned source ids, resolved to what an experimenter has to know before it can read one.
+    """The planned source ids, resolved to what a Worker has to know before it can read one.
 
-    The contract has told experimenters "the task gives you ``resolved_sources`` (exact on-disk
+    The contract has told workers "the task gives you ``resolved_sources`` (exact on-disk
     paths)" for as long as it has existed, and the task never gave them anything of the kind — a
     promised input that is not there is worse than no promise, because it stops nobody from
     guessing. Four of four runs of the 2026-08-13 batch guessed, in four different spellings
@@ -410,7 +398,7 @@ def _resolved_sources(cfg, sources: list) -> list[dict]:
 
     Nothing here is newly discovered: recon profiled all 106 sources with their split names and row
     counts, and ``_validate_plan`` already reads that file to check the plan's source ids against
-    it. The profile simply never reached the experimenter that had to open the files.
+    it. The profile simply never reached the worker that had to open the files.
     """
     profiles = _read_json(Path(cfg.workspace) / cfg.project_id / _RECON_FILE) or {}
     by_id = {
@@ -468,8 +456,8 @@ def _task_prompt(*, cfg, study_id: str, spec: dict, exp_dir: Path, eval_limit: i
         )
         train_spec_json = json.dumps(ts, ensure_ascii=False, indent=2)
     turn = runtime_compose.task_agent_config(cfg).get("turns") or {}
-    return _prompt.render(
-        turn.get("experimenter", "experimenter/turn/experiment"),
+    rendered = _prompt.render(
+        turn.get("worker", "worker/turn/experiment"),
         exp_name=spec["name"],
         env_ops=env_ops,
         task_def=task_def,
@@ -488,7 +476,7 @@ def _task_prompt(*, cfg, study_id: str, spec: dict, exp_dir: Path, eval_limit: i
             _resolved_sources(cfg, data.get("sources") or []), ensure_ascii=False, indent=1
         ),
         train_json=json.dumps(spec.get("train") or {}, ensure_ascii=False),
-        subagent_brief=str(spec.get("subagent_brief") or "(none)"),
+        worker_brief=str(spec.get("worker_brief", spec.get("subagent_brief")) or "(none)"),
         runtime_config_json=json.dumps(runtime_block, ensure_ascii=False, indent=2, sort_keys=True),
         run_root=run_root,
         report_path=str(exp_dir / "report.json"),
@@ -507,11 +495,19 @@ def _task_prompt(*, cfg, study_id: str, spec: dict, exp_dir: Path, eval_limit: i
         suite_run_dir=spec.get("suite_run_dir"),
         submission_path=spec.get("submission_path"),
     )
+    if spec.get("task_plan_ref"):
+        rendered += "\n\n" + _prompt.render(
+            "worker/turn/provenance", plan_ref=spec["task_plan_ref"],
+            context_json=json.dumps({k: spec.get(k) for k in (
+                "component_refs", "environment_data", "harness_ref", "evolution_plan_ref",
+            )}, ensure_ascii=False, indent=2),
+        )
+    return rendered
 
 
 def _continue_prompt(state: dict, last_text: str, remaining_minutes: int | None = None) -> str:
     return _prompt.render(
-        "experimenter/turn/experiment_continue",
+        "worker/turn/experiment_continue",
         report_path=state["report_path"],
         state_path=state["state_path"],
         state_json=json.dumps(state, ensure_ascii=False),
@@ -533,6 +529,19 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
     exp_dir.mkdir(parents=True, exist_ok=True)
     report_path = exp_dir / "report.json"
     state_path = exp_dir / _STATE_FILE
+    saved_path = state_path if state_path.exists() else exp_dir / _LEGACY_STATE_FILE
+    saved_state = _read_json(saved_path) or {}
+    agent_workspace = None
+    if saved_state.get("session_id"):
+        agent_workspace = resumed_workspace(
+            cfg, "worker", saved_state["session_id"],
+            saved_workspace=saved_state.get("agent_workspace"),
+            legacy_role="experimenter" if saved_path.name == _LEGACY_STATE_FILE else None,
+        )
+        if agent_workspace is None:
+            saved_state["previous_session_id"] = saved_state.pop("session_id")
+            log.info("worker[%s]: saved session cwd unavailable; continuing durable state "
+                     "with a fresh session", name)
     eval_limit = spec.get("eval_limit") or getattr(cfg, "eval_limit", None)
     if eval_limit is None:
         eval_limit = 20 if cfg.ptb_profile == "smoke" else 200
@@ -553,16 +562,19 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
         )
         atomic_write_json(report_path, report)
         _parsed = report_schema.read(report)
-        log.info("experimenter[%s]: existing terminal report status=%s score=%s",
+        log.info("worker[%s]: existing terminal report status=%s score=%s",
                  name, _parsed.status, _parsed.score)
         return name, report
 
+    cfg.invocation_plan_ref = spec.get("task_plan_ref")
+    cfg.invocation_harness_ref = spec.get("harness_ref")
     agent = build_agent(
         cfg,
-        role="experimenter",  # cwd comes from role_cwd (outside the repo); the whole
-        instructions=system_prompt("experimenter", cfg),  # toolchain is ssh/scp + abs paths
+        role="worker",  # role cwd remains outside the development checkout
+        instructions=system_prompt("worker", cfg),
         max_steps=max(cfg.max_steps, ROLE_MAX_STEPS),
         transcript=str(exp_dir / "agent.jsonl"),  # per-experiment run record (monitor + archive)
+        workspace=agent_workspace,
     )
     # The model this NODE starts from, resolved the way the prompt resolves it — not
     # `cfg.h100_base_model`, which is the run's base and is the node's parent only for a root
@@ -573,22 +585,47 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
         or spec.get("init_model")
         or cfg.h100_base_model
     )
-    log.info("experimenter[%s]: starting (bench=%s parent=%s timeout=%ss)",
+    log.info("worker[%s]: starting (bench=%s parent=%s timeout=%ss)",
              name, cfg.target_bench, parent, int(timeout) if timeout else None)
-    state = _read_json(state_path) or _state_seed(
+    state = saved_state or _state_seed(
         cfg=cfg, study_id=study_id, spec=spec, exp_dir=exp_dir,
         report_path=report_path, eval_limit=eval_limit,
     )
     state.setdefault("artifacts", runtime._paths(cfg, study_id, name, exp_dir))
     state.setdefault("report_path", str(report_path))
-    state.setdefault("state_path", str(state_path))
+    state["state_path"] = str(state_path)
+    if getattr(agent, "workspace", None):
+        state["agent_workspace"] = agent.workspace
     _write_state(state_path, state)
 
     started = time.monotonic()
-    deadline = started + timeout if timeout else None
+    account = getattr(cfg, "wall_clock_account", None)
+    deadline = account.read_deadline() if account is not None else (
+        started + timeout if timeout else None
+    )
+    queue_at_start = runtime._queue_wait_s(cfg) if deadline is not None and account is None else 0.0
+    hard_deadline = (
+        started + min(timeout, _EXP_TIMEOUT_SMOKE_S)
+        if account is not None and cfg.ptb_profile == "smoke" and timeout else None
+    )
+
+    def remaining_time():
+        if account is not None:
+            current_deadline = account.read_deadline()
+        elif deadline is not None:
+            # This invocation's earlier queue waiting is already reflected in timeout.
+            current_deadline = deadline + max(0.0, runtime._queue_wait_s(cfg) - queue_at_start)
+        else:
+            return None
+        if hard_deadline is not None:
+            current_deadline = min(current_deadline, hard_deadline)
+        return max(0.0, current_deadline - time.monotonic())
     prompt = _task_prompt(cfg=cfg, study_id=study_id, spec=spec, exp_dir=exp_dir,
                           eval_limit=eval_limit,
                           remaining_minutes=int(timeout / 60) if timeout else None)
+    if state.get("previous_session_id") and not state.get("session_id"):
+        # A fresh native session must receive the saved handles and progress explicitly.
+        prompt += "\n\n" + _continue_prompt(state, "", remaining_minutes=None)
     last_text = ""
     while True:
         report = _report_from_disk(report_path)
@@ -608,20 +645,21 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
             state.pop("last_error", None)
             _write_state(state_path, state)
 
-        remaining = None if deadline is None else max(
-            0.0, deadline + runtime._queue_wait_s(cfg) - time.monotonic()
-        )
+        remaining = remaining_time()
         if remaining is not None and remaining <= 0:
             break
         try:
-            res = agent.run(prompt, resume=state.get("session_id"), timeout=remaining)
+            call_timeout = remaining if account is None else (
+                max(0.0, hard_deadline - time.monotonic()) if hard_deadline is not None else None
+            )
+            res = agent.run(prompt, resume=state.get("session_id"), timeout=call_timeout)
         except Exception as e:  # noqa: BLE001 — transient transport drops are already retried
             # (reconnect+resume) inside dataos_agent via CliAgent.run; reaching here means a genuine
             # blocker or the task-selected execution deadline is spent, so record it and stop.
             state["status"] = "blocked"
             state["last_error"] = str(e)
             _write_state(state_path, state)
-            log.error("experimenter[%s]: agent error: %s", name, e)
+            log.error("worker[%s]: agent error: %s", name, e)
             break
 
         last_text = (getattr(res, "text", "") or "").strip()
@@ -631,7 +669,7 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
         state["status"] = "running"
         state["last_message"] = last_text[-4000:]
         _write_state(state_path, state)
-        log.info("experimenter[%s]: message (%d chars, session=%s): %s", name, len(last_text),
+        log.info("worker[%s]: message (%d chars, session=%s): %s", name, len(last_text),
                  state.get("session_id"), last_text[:800] + ("…" if len(last_text) > 800 else ""))
 
         report = _report_from_disk(report_path)
@@ -650,12 +688,10 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
             _write_state(state_path, state)
             break
 
-        remaining = None if deadline is None else max(
-            0.0, deadline + runtime._queue_wait_s(cfg) - time.monotonic()
-        )
+        remaining = remaining_time()
         if remaining is not None and remaining <= 0:
             break
-        log.info("experimenter[%s]: no report.json yet; resuming same session", name)
+        log.info("worker[%s]: no report.json yet; resuming same session", name)
         _sleep_before_resume(cfg, remaining if remaining is not None else 30.0)
         prompt = _continue_prompt(
             state, last_text,
@@ -664,7 +700,7 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
 
     report = _report_from_disk(report_path)
     if report is None or not report_schema.is_terminal(report):
-        err = "experimenter produced no terminal report.json before its execution stopped"
+        err = "worker produced no terminal report.json before its execution stopped"
         if state.get("last_error"):
             err = f"{err}: {state['last_error']}"
         # the eval may have finished before the cut — rescue a real score if one exists
@@ -675,7 +711,7 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
         # for nobody — the round has moved on — and on a one-job QOS it holds the slot the next
         # node is waiting for. The status cursor makes this rarer; it does not make it never.
         if (killed := runtime.cancel_live_jobs(cfg, study_id, name)):
-            log.info("experimenter[%s]: cancelled %d job(s) left running by the abandoned node: %s",
+            log.info("worker[%s]: cancelled %d job(s) left running by the abandoned node: %s",
                      name, len(killed), ", ".join(killed))
     report = _stamp_report(
         cfg=cfg, study_id=study_id, spec=spec, exp_dir=exp_dir,
@@ -683,7 +719,7 @@ def _run_one(cfg, study_id: str, spec: dict, exp_root: Path, timeout: float | No
     )
     atomic_write_json(report_path, report)
     _parsed = report_schema.read(report)
-    log.info("experimenter[%s]: status=%s score=%s run_root=%s",
+    log.info("worker[%s]: status=%s score=%s run_root=%s",
              name, _parsed.status, _parsed.score, runtime._run_root(cfg, study_id, name))
     return name, report
 
@@ -693,16 +729,32 @@ _RECON_FILE = "recon.json"
 # than the minutes it takes to finish. Only the run's own wall-clock ``deadline`` bounds it.
 
 
-def run_investigator(*, cfg, proj, catalog=None, deadline: float | None = None) -> dict:
-    """RECON stage — a one-shot experimenter that gathers ground-truth intel BEFORE any training
+def run_recon(*, cfg, proj, catalog=None, deadline: float | None = None) -> dict:
+    """RECON stage — a one-shot worker that gathers ground-truth intel BEFORE any training
     and writes ``recon.json`` (eval_format_contract + baseline_diagnosis + candidate_sources +
     source_profiles) AND runs the round-0 BASELINE eval itself (frozen protocol on the base
     model, report written to the round-0000 path — the loop's existing-report short-circuit
-    then skips the baseline experimenter; if it's missing, round 0 runs as before).
+    then skips the baseline worker; if it's missing, round 0 runs as before).
     Resume-safe: if a valid recon.json already exists on disk, the loop skips calling this."""
     del catalog  # recon needs the pool + eval code, not the operator catalog
     recon_path = Path(proj.project_dir) / _RECON_FILE
-    session_path = Path(proj.project_dir) / "investigator_session.json"
+    session_path = Path(proj.project_dir) / "worker_recon_session.json"
+    saved_path = session_path if session_path.exists() else (
+        Path(proj.project_dir) / "investigator_session.json"
+    )
+    saved_session = _read_json(saved_path) or {}
+    session_id = saved_session.get("session_id")
+    agent_workspace = None
+    if session_id:
+        agent_workspace = resumed_workspace(
+            cfg, "worker", session_id, saved_workspace=saved_session.get("agent_workspace"),
+            legacy_role="investigator" if saved_path.name == "investigator_session.json" else None,
+        )
+        if agent_workspace is None:
+            saved_session["previous_session_id"] = session_id
+            session_id = None
+            log.info("worker/recon: saved session cwd unavailable; continuing persistent "
+                     "reconnaissance with a fresh session")
     runtime_config = runtime._runtime_config(cfg)
     paths = runtime_config.get("paths", {})
     cluster = runtime_config.get("cluster", {})
@@ -726,7 +778,7 @@ def run_investigator(*, cfg, proj, catalog=None, deadline: float | None = None) 
         cfg, parent_model=cfg.h100_base_model, eval_limit=eval_limit,
     )
     prompt = _prompt.render(
-        "investigator/turn/recon",
+        "worker/turn/recon",
         target_bench=cfg.target_bench,
         base_model=cfg.h100_base_model,
         fixed_pool=paths.get("fixed_pool", ""),
@@ -755,38 +807,55 @@ def run_investigator(*, cfg, proj, catalog=None, deadline: float | None = None) 
     )
     agent = build_agent(
         cfg,
-        role="investigator",
-        instructions=system_prompt("investigator", cfg),
+        role="worker",
+        operation="recon",
+        instructions=system_prompt("worker", cfg, operation="recon"),
         max_steps=max(cfg.max_steps, ROLE_MAX_STEPS),
-        transcript=str(Path(proj.project_dir) / "investigator.jsonl"),
+        transcript=str(Path(proj.project_dir) / "worker_recon.jsonl"),
+        workspace=agent_workspace,
     )
+    if getattr(agent, "workspace", None):
+        saved_session["agent_workspace"] = agent.workspace
     # bounded only by the run's own budget; no recon-specific cap
-    cap = float("inf") if deadline is None else max(60.0, deadline - time.monotonic())
-    log.info("recon: starting reconnaissance (bench=%s, cap=%ss)", cfg.target_bench, int(cap))
+    account = getattr(cfg, "wall_clock_account", None)
+    if account is not None:
+        deadline = account.read_deadline()
+    cap = None if deadline is None else (
+        max(0.0, deadline - time.monotonic()) if account is not None
+        else max(60.0, deadline - time.monotonic())
+    )
+    log.info("recon: starting reconnaissance (bench=%s, cap=%ss)", cfg.target_bench, cap)
     started = time.monotonic()
-    session_id = (_read_json(session_path) or {}).get("session_id")
     last_text = ""
-    while time.monotonic() - started < cap:
-        remaining = None if cap == float("inf") else cap - (time.monotonic() - started)
+    while True:
+        remaining = (
+            account.read_deadline() - time.monotonic() if account is not None
+            else None if cap is None else cap - (time.monotonic() - started)
+        )
+        if remaining is not None and remaining <= 0:
+            break
         try:
-            res = agent.run(prompt, resume=session_id, timeout=remaining)
+            res = agent.run(prompt, resume=session_id, timeout=None if account else remaining)
         except Exception as e:
-            # A dead investigator means the run has no pool intel and no baseline. Proceeding
+            # A dead reconnaissance worker means the run has no pool intel and no baseline. Proceeding
             # would hand the leader a hollow recon it cannot tell from a real one — fail loudly.
             if getattr(e, "session_id", None):
-                atomic_write_json(session_path, {"session_id": e.session_id})
-            raise RuntimeError(f"recon: investigator failed: {e}") from e
+                atomic_write_json(session_path, {**saved_session, "session_id": e.session_id})
+            from .budget import BudgetExhausted
+            if isinstance(e, BudgetExhausted):
+                raise
+            raise RuntimeError(f"recon: reconnaissance worker failed: {e}") from e
         session_id = getattr(res, "session_id", None) or session_id
         if session_id:
-            atomic_write_json(session_path, {"session_id": session_id})
+            atomic_write_json(session_path, {**saved_session, "session_id": session_id})
         last_text = (getattr(res, "text", "") or "").strip()
         recon = _read_json(recon_path)
-        # "Is the baseline report finished?" is the same question the experimenter loop asks, so it
+        # "Is the baseline report finished?" is the same question the worker loop asks, so it
         # gets the same answer from the same function. It used to be re-implemented here as a test
-        # on a TOP-LEVEL `status` — a field the investigator's own prompt forbids writing, because
-        # the report's status is derived. So the compliant investigator hung: healthbench's had
+        # on a TOP-LEVEL `status` — a field the reconnaissance worker's own prompt forbids writing, because
+        # the report's status is derived. So the compliant reconnaissance worker hung: healthbench's had
         # both deliverables on disk at 02:27 (106 source profiles, a baseline scoring 6.70) and was
-        # still being told to finish them three hours later, while two runs whose investigators
+        # still being told to finish them three hours later, while two runs whose reconnaissance workers
         # ignored the instruction sailed through. A predicate no one is allowed to satisfy is worse
         # than no predicate.
         baseline_done = _read_json(baseline_report) or {}
@@ -798,13 +867,16 @@ def run_investigator(*, cfg, proj, catalog=None, deadline: float | None = None) 
                      report_schema.read(baseline_done).score)
             return recon
         prompt = _prompt.render(
-            "investigator/turn/resume", recon_path=str(recon_path),
+            "worker/turn/recon_resume", recon_path=str(recon_path),
             baseline_report_path=str(baseline_report),
             runtime_config_path=getattr(cfg, "runtime_config_path", None),
         )
     # The run's wall-clock budget ran out first. NEVER synthesise a stand-in recon: an empty
     # shortlist and empty profiles are indistinguishable from a real survey once the leader has
     # them, so it would plan blind for the rest of the run and nothing would say why.
+    if account is not None and account.read_deadline() <= time.monotonic():
+        from .budget import BudgetExhausted
+        raise BudgetExhausted("Reconnaissance incomplete when the shared task budget expired")
     raise RuntimeError(
         f"recon: incomplete when the run budget ran out — recon.json at {recon_path} and/or the "
         f"baseline report at {baseline_report} never became complete. Last agent message: "
@@ -812,8 +884,12 @@ def run_investigator(*, cfg, proj, catalog=None, deadline: float | None = None) 
     )
 
 
+# Public input compatibility for callers predating the paper role names.
+run_investigator = run_recon
+
+
 def fan_out(*, cfg, study_id: str, specs: list, deadline: float | None = None) -> dict[str, dict]:
-    """Run each spec as an agentic experimenter. Experiments execute SEQUENTIALLY, sharing the
+    """Run each spec as an agentic worker. Experiments execute SEQUENTIALLY, sharing the
     run's task-selected budget. ``deadline`` is present only for wall-clock tasks and stops
     launching further experiments once that budget is spent."""
     if not cfg.target_bench:
@@ -826,11 +902,14 @@ def fan_out(*, cfg, study_id: str, specs: list, deadline: float | None = None) -
             "the role runner needs runtime config with: " + ", ".join(missing_runtime)
         )
     exp_root = Path(cfg.workspace) / cfg.project_id / study_id / "experiments"
-    log.info("fan_out: %d agentic experimenter(s), SEQUENTIAL bench=%s",
+    log.info("fan_out: %d agentic worker(s), SEQUENTIAL bench=%s",
              len(specs), cfg.target_bench)
     reports: dict[str, dict] = {}
     for spec in specs:
         name = spec["name"]
+        account = getattr(cfg, "wall_clock_account", None)
+        if account is not None:
+            deadline = account.read_deadline()
         if deadline is not None and time.monotonic() >= deadline:
             log.info("fan_out: execution deadline spent — skipping experiment %s", name)
             # No stages: this node never started, so it has nothing to say about train or eval.

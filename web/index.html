@@ -136,8 +136,9 @@
   #console .ctab{display:flex; align-items:center; gap:7px; padding:3px 11px; border:1px solid var(--line);
     border-radius:999px; color:var(--muted); font-size:11px}
   #console .ctab .dot{width:6px;height:6px}
-  #console .ctab.main.on{border-color:var(--teal); color:var(--paper)}
-  #console .ctab.sub.on{border-color:var(--coral); color:var(--paper)}
+  #console .ctab.leader.on, #console .ctab.maintainer.on{border-color:var(--teal); color:var(--paper)}
+  #console .ctab.worker.on, #console .ctab.worker_recon.on{border-color:var(--coral); color:var(--paper)}
+  #console .ctab.evolver.on{border-color:var(--gold); color:var(--paper)}
   #console .ctab.on .dot.act{background:currentColor; box-shadow:0 0 0 0 currentColor; animation:pulse 1.8s infinite}
   #console .meta{margin-left:auto; color:var(--faint); font-size:11px}
   #feed{height:0; overflow-y:auto; overflow-x:hidden; padding:0 22px; transition:height .18s}
@@ -149,8 +150,9 @@
   .ev.tool  .tx{font-family:var(--mono); color:var(--paper)}
   .ev.tool .tx b{font-weight:600; color:var(--gold)}
   .ev.result .tx{font-family:var(--mono); color:var(--faint); max-height:3.1em; overflow:hidden}
-  .ev.tool.main .gut{color:var(--teal)}
-  .ev.tool.sub  .gut{color:var(--coral)}
+  .ev.tool.leader .gut, .ev.tool.maintainer .gut{color:var(--teal)}
+  .ev.tool.worker .gut, .ev.tool.worker_recon .gut{color:var(--coral)}
+  .ev.tool.evolver .gut{color:var(--gold)}
 </style>
 </head>
 <body>
@@ -178,8 +180,11 @@
     <div class="bar" id="console-bar">
       <span class="caret">▾</span><span class="title">agent console</span>
       <span class="tabs">
-        <span class="ctab main on" data-agent="main"><span class="dot act"></span>leader</span>
-        <span class="ctab sub" data-agent="sub"><span class="dot act"></span>experimenter</span>
+        <span class="ctab leader on" data-agent="leader"><span class="dot act"></span>Leader</span>
+        <span class="ctab evolver" data-agent="evolver"><span class="dot act"></span>Evolver</span>
+        <span class="ctab worker" data-agent="worker"><span class="dot act"></span>Worker</span>
+        <span class="ctab maintainer" data-agent="maintainer"><span class="dot act"></span>Maintainer</span>
+        <span class="ctab worker_recon" data-agent="worker_recon"><span class="dot act"></span>侦察 Worker</span>
       </span>
       <span class="meta" id="console-meta"></span>
     </div>
@@ -250,7 +255,8 @@ async function loadRuns(){
     box.appendChild(el);
   }
 }
-const PHASE_SHORT = { planning:"planning", executing:"running", reviewing:"reviewing", done:"done" };
+const PHASE_SHORT = { planning:"planning", executing:"running", reviewing:"reviewing",
+  recon:"侦察 Worker", evolving:"evolving", maintaining:"maintaining", done:"done" };
 
 // tidy layout. The structural placeholder root (parent==null) is KEPT visible as the
 // base-model node (shown at score 0), so every pivot branch connects to one shared root
@@ -399,9 +405,12 @@ async function loadTree(){
 
 // The agent's current activity, named by what it's doing — not the code's phase enum.
 const PHASE_VERB = {
-  planning:  "Planning the next experiment",
-  executing: "Training & evaluating on H100",
-  reviewing: "Reviewing the result",
+  planning:  "Leader: planning the next experiment",
+  executing: "Worker: training & evaluating",
+  reviewing: "Leader: reviewing the result",
+  recon: "侦察 Worker: inspecting the environment and baseline",
+  evolving: "Evolver: diagnosing and validating a revision",
+  maintaining: "Maintainer: maintaining environment data",
 };
 
 function fmtLeft(h){
@@ -418,7 +427,7 @@ function renderLive(live){
   bar.classList.add("on");
   // during "executing" the verb is owned by renderStage (the sub-stage); setting it
   // here too would flash the generic verb each poll before /api/stage resolves.
-  if(live.phase!=="executing") $("#lv-verb").textContent = PHASE_VERB[live.phase];
+  if(live.phase!=="executing") $("#lv-verb").textContent = PHASE_VERB[live.phase] || live.phase;
   $("#lv-obj").textContent  = live.node_name ? "· "+live.node_name : "";
   const iterBudget = live.budget_unit === "iterations";
   $("#lv-round").textContent = iterBudget
@@ -443,7 +452,9 @@ function renderLive(live){
 }
 
 // ---- agent console ----
-let CONSOLE_AGENT = "main", CONSOLE_OPEN = true, CONSOLE_PINNED = false, FEED_SIG = "";
+let CONSOLE_AGENT = "leader", CONSOLE_OPEN = true, CONSOLE_PINNED = false, FEED_SIG = "";
+const ROLE_LABELS = { leader:"Leader", evolver:"Evolver", worker:"Worker",
+  maintainer:"Maintainer", worker_recon:"侦察 Worker" };
 const EV = { text:{cls:"think",gut:"✦"}, tool:{cls:"tool",gut:"$"}, result:{cls:"result",gut:"→"} };
 
 $("#console-bar").addEventListener("click", e=>{
@@ -459,7 +470,10 @@ function syncTabs(){
 // follow whichever agent is currently working, until the user pins a tab
 function followLive(live){
   if(CONSOLE_PINNED || !live || !live.phase) return;
-  const want = live.phase==="executing" ? "sub" : "main";
+  const byPhase = { executing:"worker", recon:"worker_recon", evolving:"evolver",
+    maintaining:"maintainer", planning:"leader", reviewing:"leader" };
+  const want = live.phase==="recon" || live.operation==="recon" ? "worker_recon"
+    : (ROLE_LABELS[live.role] ? live.role : byPhase[live.phase] || "leader");
   if(want!==CONSOLE_AGENT){ CONSOLE_AGENT = want; syncTabs(); }
 }
 async function loadFeed(force){
@@ -467,12 +481,14 @@ async function loadFeed(force){
   const a = CONSOLE_AGENT, feed = $("#feed");
   const data = await fetch(`/api/activity?agent=${a}&run=${encodeURIComponent(CURRENT)}`).then(r=>r.json()).catch(()=>null);
   if(!data) return;
-  const sig = a+":"+(data.session||"")+":"+((data.events||[]).length);
+  const events = data.events||[], last = events[events.length-1] || {};
+  const sig = a+":"+(data.source||data.session||"")+":"+events.length+":"+last.seq+":"+last.ts;
   if(sig===FEED_SIG && !force) return;
   FEED_SIG = sig;
-  $("#console-meta").textContent = a+(data.session?" · "+data.session.slice(0,8):"");
-  const evs = data.events||[];
-  if(!evs.length){ feed.innerHTML = '<div class="empty" style="padding:24px;font-size:14px">no activity yet — '+esc(a)+'-agent hasn\'t started</div>'; return; }
+  const label = ROLE_LABELS[a] || data.label || a;
+  $("#console-meta").textContent = label+(data.session?" · "+data.session.slice(0,8):"");
+  const evs = events;
+  if(!evs.length){ feed.innerHTML = '<div class="empty" style="padding:24px;font-size:14px">no activity yet — '+esc(label)+' has not started</div>'; return; }
   const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
   feed.innerHTML = evs.map(e=>{
     const m = EV[e.kind]||EV.text;
@@ -484,7 +500,8 @@ async function loadFeed(force){
 
 // ---- sub-stage progress (data -> train -> eval, for the running node) ----
 const STAGE_ORDER = ["data","train","eval"];
-const STAGE_VERB = { data:"Building the training data", train:"Training on H100", eval:"Evaluating on H100" };
+const STAGE_VERB = { data:"Worker: building the training data", train:"Worker: training",
+  eval:"Worker: evaluating" };
 let LAST_STAGE = null, LAST_STAGE_NODE = null;   // hold the last good stage across transient ssh misses
 function renderStage(s){
   const stepEl = $("#lv-stage");
@@ -494,8 +511,8 @@ function renderStage(s){
   if(!executing){ stepEl.innerHTML=""; LAST_STAGE=null; return; }
   if(s && s.stage) LAST_STAGE = s;          // a good poll → remember it
   s = LAST_STAGE;                            // a transient probe miss → keep showing the last stage
-  if(!s || !s.stage){ $("#lv-verb").textContent="Working on H100"; stepEl.innerHTML=""; return; }
-  $("#lv-verb").textContent = STAGE_VERB[s.stage] || "Working on H100";   // verb follows the sub-stage
+  if(!s || !s.stage){ $("#lv-verb").textContent="Worker: executing the task"; stepEl.innerHTML=""; return; }
+  $("#lv-verb").textContent = STAGE_VERB[s.stage] || "Worker: executing the task";
   const order = s.trains===false ? ["eval"] : STAGE_ORDER;   // eval-only nodes skip data/train
   const cur = order.indexOf(s.stage);
   stepEl.innerHTML = order.map((st,i)=>{

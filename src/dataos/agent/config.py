@@ -2,7 +2,7 @@
 
 ``Criterion`` / ``Budget`` are the persisted stop-policy (written into project.json
 via ``Project.set_goal`` so a killed run can read them back on resume). ``AutoRunConfig``
-bundles everything the deterministic skeleton needs for one ``run_auto`` call.
+bundles the execution settings for one ``run_auto`` call.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ class AutoRunConfig:
 
     The task contract selects a wall-clock or iteration budget (the default remains
     PTB's 10h wall-clock protocol);
-    ``criterion`` is only the eval target/metric for ranking + best-over-history,
+    ``criterion`` is only the eval target/metric for historical summaries,
     NOT a stop condition."""
 
     project_id: str
@@ -81,25 +81,34 @@ class AutoRunConfig:
     poll_interval_s: float = 10.0
 
     # LLM backend
-    backend: str = "cli"  # "cli" (a code-agent CLI via dataos_agent) | "stub"
+    backend: str = "cli"  # a code-agent CLI via dataos_agent
     agent_provider: str = "kimi"  # dataos_agent registry name: kimi | claude | qwen | ...
-    agent_model: str | None = None  # leader and experimenters; None = the CLI's own default model
+    agent_model: str | None = None  # all four roles; None = the CLI's own default model
     agent_effort: str | None = None  # thinking level (claude: low/medium/high/xhigh/max)
     # stall watchdog: kill + resume a CLI agent after Ns of stdout silence (0/None disables)
     agent_idle_timeout_s: float = 1800.0
     max_steps: int = 12
-    # stub backend only: "plan"/"review" (or legacy role names) -> fixed JSON reply string(s)
-    stub_replies: dict[str, Any] = field(default_factory=dict)
 
     # data / eval
-    eval_cfg: dict | None = None  # IGNORED on agent-version-ptb (eval is fixed to PostTrainBench)
-    stub: bool = False  # stub eval score for tests/dev (no GPU/HF)
+    eval_cfg: dict | None = None  # evaluation is selected by the frozen task protocol
     ptb_profile: str = "formal"  # PostTrainBench limit profile: "formal" | "smoke"
     eval_limit: int | None = None  # eval size: -1 full benchmark; -2 auto (agent picks); N subset
     target_bench: str | None = None  # PTB single-bench target (per-(base,bench)); None = 7-suite
     monitor_port: int = 8765  # live-monitor HTTP port (host-side infra fact; 0 disables)
 
-    runtime_config: dict = field(default_factory=dict)  # cluster paths/envs injected into experimenters
+    runtime_config: dict = field(default_factory=dict)  # cluster paths/envs injected into workers
     runtime_config_path: str | None = None  # provenance for runtime_config when loaded from disk
     h100_base_model: str | None = None  # exec-host -Base model path (e.g. <hf_cache>/hub/Qwen3-1.7B-Base)
     base_model_id: str | None = None  # logical HF id for the downstream local eval
+
+    # Invocation state derived by the coordinator; these are not run-JSON strategy knobs.
+    harness_root: str | None = field(default=None, init=False, repr=False)
+    environment_root: str | None = field(default=None, init=False, repr=False)
+    invocation_plan_ref: str | None = field(default=None, init=False, repr=False)
+    invocation_harness_ref: str | None = field(default=None, init=False, repr=False)
+    agent_deadline: float | None = field(default=None, init=False, repr=False)
+    wall_clock_account: Any = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.backend != "cli":
+            raise ValueError(f"unknown backend {self.backend!r}; use 'cli'")

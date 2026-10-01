@@ -28,9 +28,24 @@ _ENV = jinja2.Environment(
 )
 
 
+def canonical_name(name: str) -> str:
+    """Resolve archived prompt paths to the canonical Worker templates."""
+    for old, new in (
+        ("curationbench/experimenter/", "curationbench/worker/"),
+        ("experimenter/", "worker/"),
+        ("investigator/context/", "worker/recon/context/"),
+    ):
+        if name.startswith(old):
+            return new + name[len(old):]
+    return {
+        "investigator/turn/recon": "worker/turn/recon",
+        "investigator/turn/resume": "worker/turn/recon_resume",
+    }.get(name, name)
+
+
 @lru_cache(maxsize=None)
 def _template_text(name: str) -> str:
-    path = _DIR / f"{name}.yaml"
+    path = _DIR / f"{canonical_name(name)}.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or "template" not in data:
         raise ValueError(f"prompt {name!r}: {path} must be a mapping with a 'template' key")
@@ -39,7 +54,10 @@ def _template_text(name: str) -> str:
 
 def render(name: str, /, **params) -> str:
     """Render the prompt template ``name`` with the given params (returns stripped text)."""
+    # Older recipes/harnesses may still provide this input; new templates use Worker.
+    if "worker_brief" not in params and "subagent_brief" in params:
+        params["worker_brief"] = params["subagent_brief"]
     return _ENV.from_string(_template_text(name)).render(**params).strip()
 
 
-__all__ = ["render"]
+__all__ = ["canonical_name", "render"]

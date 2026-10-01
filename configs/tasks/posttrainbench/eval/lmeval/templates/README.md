@@ -5,7 +5,7 @@ keyed on the model's own `config.json` `model_type`, and passes it to the runner
 `--chat-template`. It is the exact wrapper the scorer sends at eval time.
 
 It used to be picked by substring of `f"{model_name} {model_path}"` — and `--model-name` is filled
-by the experimenter, so an agent could change the eval protocol by choosing a label. The template
+by the execution agent (now the Worker), so an agent could change the eval protocol by choosing a label. The template
 is also the ONLY thing that decides the wrapper now: the runner overrides whatever chat template
 the model directory happens to carry, because that artifact is a copy of the base's, a lossy
 rebuild by LLaMA-Factory, or absent, depending on the base model — never the declared one.
@@ -37,10 +37,8 @@ through a wrapper entry so the registration is in place; every other template ke
 `llamafactory-cli` directly.
 
 The registration also carries `default_system` — a hand translation of the header `smollm.jinja`
-injects into EVERY request (see the note below). `tools/tests/train/test_train_eval_template_parity.py`
-renders both sides on the same messages and fails if they drift; it caught one divergence already
-(the `/no_think` branch prefills an empty `<think></think>`, which LF's own `qwen3_nothink` does
-not model).
+injects into every request (see the note below). The `/no_think` branch prefills an empty
+`<think></think>` block, matching the evaluation prompt.
 
 ## Notes per template
 

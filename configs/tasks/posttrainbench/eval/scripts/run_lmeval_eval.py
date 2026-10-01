@@ -66,10 +66,6 @@ TASK_ALIASES = {
 #: module reads it ITSELF rather than accepting the values as arguments: the file's own rule is
 #: that protocol decisions may read only this config plus the model's config.json, never a
 #: caller-supplied string, and a value that arrives on argv is a value a caller can change.
-#: Until 2026-08-13 the four tables below lived here as literals AND in protocol.yaml, where they
-#: had no reader at all — a config file that looked authoritative while the script decided
-#: everything from its own copy. The values were identical at wiring time (21/21 keys), so
-#: reading them changes nothing; ``tests/tasks/test_protocol_runner_block.py`` pins that.
 PROTOCOL_PATH = Path(__file__).resolve().parent.parent / "protocol.yaml"
 
 

@@ -2,7 +2,7 @@
 """Deterministic source profiler for the RECON stage.
 
 Given a fixed-pool source (or --all-sources), sample rows and produce a structured
-``source_profile`` the main-agent uses to pick a data source WITHOUT guessing:
+``source_profile`` the Leader uses to pick a data source WITHOUT guessing:
 
     {source, n_rows, n_sampled, schema[],
      domain: {label, scores: {function-calling, math, medical, code}},  # full-sample evidence
@@ -13,7 +13,7 @@ Given a fixed-pool source (or --all-sources), sample rows and produce a structur
 This is PURE STATISTICS — no LLM, no judgment: NO quality verdict, NO usage hint, and
 NO target_fit/format-fit score (format fit is a fuzzy, bench-specific judgment a regex
 can only pretend to make — it once scored the genuinely-math openmathinstruct2 as 0.0).
-The INVESTIGATOR writes a per-source textual note over these stats + samples (it holds
+The WORKER writes a per-source textual note over these stats + samples (it holds
 the eval format contract); the leader judges from stats + note. Cheap enough to profile
 the whole pool in a few minutes. It exists because the operator box has no "is this a
 valid target-format sample?" filter, so a random_sample recipe silently trained on 68%
@@ -351,7 +351,7 @@ def profile_source(pool_root: str, source: str,
     shape = _shape(schema)
 
     # Raw statistics ONLY — no target_fit, no quality verdict, no usage hint. Format
-    # fit against the bench is a fuzzy judgment: the investigator writes a per-source
+    # fit against the bench is a fuzzy judgment: the reconnaissance worker writes a per-source
     # textual note over these stats + samples (it holds the eval contract); the leader
     # judges from stats + note. A regex's 0.0 would only pretend precision.
     profile = {

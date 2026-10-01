@@ -1,0 +1,8 @@
+description: Fresh invocation facts alongside a possibly inherited harness snapshot.
+template: |
+  CURRENT INVOCATION FACTS
+  {{ facts_json }}
+  These facts identify the current task, deployment, root target weights and budget. They take
+  precedence over literal facts embedded in inherited role prompts or source-run memories.
+  Source checkpoints and scores are historical evidence; target weights and agent sessions
+  start fresh in a transferred run. Resolve resources using the current environment interfaces.

@@ -5,6 +5,11 @@ The pinned harness, DataOS CLI venv, dataset and evaluation data are shared read
 the SmolVLM deployment; no environment rebuild is needed. Each run owns its own suite,
 curation worktrees and checkpoints. PTB and the existing SmolVLM profile are unchanged.
 
+This directory configures the Runtime Layer. Worker calls execute the frozen external task;
+the Leader, Evolver and Maintainer use its recorded results through the Environment Data
+Layer. The external Curation-Bench harness and DataOS's agent Harness snapshots have separate
+identities and version records.
+
 `assets.yaml` pins the public Qwen2.5-VL-3B-Instruct and llava-1.5-7b-hf snapshots.
 Do not substitute a trained baseline checkpoint or the separately reconstructed LLaVA init.
 Machine-local `env.yaml` and `profile.yaml` stay untracked. Install the latter as the provider's
@@ -21,8 +26,10 @@ configs/environments/CURATION_SMOLVLM_H100_slurm/envs/dataos_cli/.venv/bin/pytho
   --task llava665k_qwen_8bench_10k_unlimited
 ```
 
-Run configs `curation-qwen25vl3b-h100-max.json` and `curation-llava7b-h100-max.json` request
-11 official iterations, two H100 GPUs on gpu01/gpu_priv, and Codex gpt-5.6-sol at max effort.
+The paper run uses 10 official iterations, one A100 and medium researcher effort. This historical
+H100 deployment can verify runtime compatibility, but its hardware does not reproduce that
+protocol. Use `configs/runs/example-curationbench.json` with the appropriate target ID, actual
+profile and a provisioned A100 environment for a paper run.
 Training remains owned by the official harness. Evaluation resolves the model adapter from
 the active official task's model key through the pinned harness registry.
 

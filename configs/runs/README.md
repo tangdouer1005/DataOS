@@ -19,7 +19,7 @@ derived from the values below.
 |---|---|---|
 | `gpus` | yes | cards per job. Also what the eval job asks for — they travel together now. |
 | `cpus` | yes | CPUs per task. The partition refuses more than `cpus_per_gpu` × `gpus`. |
-| `qos` | **yes** | which QOS to buy with. Must be one of `env.slurm.qos_available`; a typo is rejected at load rather than PENDing forever with no error. `gpu_normal` is the guarded one — choosing it makes the GPU-Guard prescription appear in the experimenter's prompt automatically. |
+| `qos` | **yes** | which QOS to buy with. Must be one of `env.slurm.qos_available`; a typo is rejected at load rather than PENDing forever with no error. `gpu_normal` is the guarded one — choosing it makes the GPU-Guard prescription appear in the Worker's prompt automatically. |
 | `node` | no | pin to one node. `null` lets Slurm pick from `env.slurm.nodes`. Honoured by training, data and eval alike; before 2026-08-14 eval ignored it and 68 of 94 eval jobs of a gpu02-pinned run landed elsewhere. |
 
 ## `budget.eval_samples`

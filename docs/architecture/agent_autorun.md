@@ -1,178 +1,130 @@
-# dataos.agent — autonomous SFT runtime (Agent SDK)
+# Task execution and system evolution
 
-The full-auto execution mode of DataOS, reimplemented as **owned Python code** driving
-the deterministic `dataos` library (v0.2.5), with an LLM only at two judgment points
-(via the [dataos-agent](https://github.com/USTC-StarTeam/DataOS-Agent) Claude SDK backend).
+DataOS coordinates task execution and system evolution through Leader, Evolver, Worker and
+Maintainer. The controller manages budgets, plan validation, durable state and application of
+recorded decisions. Native code-agent CLIs provide role reasoning and Worker execution.
 
-This replaces the skill's "main agent + nohup" autonomous mode. The loop, fan-out,
-budget, stop-decision and resume are code now (runtime enforcement) — fixing the skill's
-four pain points: orchestrator early-exit, fragile cold-resume, prose-only budget, and
-manual network retry.
-
-## Shape
-
-```
-run_auto(cfg):
-  project.set_goal(criterion, task_budget)        # persisted for resume/provenance
-  proj.load()                                     # rehydrate prior studies
-  tree.load()                                     # best-over-project search state
-  freeze_eval()                                  # fixed PostTrainBench protocol
-  for each round until the task-selected budget is spent:
-    tree: pick one growable parent (bias to best)  # ONE experiment per round
-    planner.next_plan()                           # LLM judgment point #1
-    study.set_plan()
-    subagent_exec.fan_out()                       # sequential exp sub-agents
-      exp sub-agent: build data -> Slurm train -> frozen eval -> report.json
-      missing report: resume the same Claude Code session
-    reviewer.conclude()                           # LLM judgment point #2
-    study.review()
-  final_model := best scored node over the tree
-```
-
-## Live monitor
-
-`run_auto` also hosts a single-port HTTP monitor (`src/dataos/agent/monitor.py` + `web/`,
-default port 8765, config `monitor_port`). One monitor serves every run under the workspace
-(each run writes a heartbeat `live.json`); the page shows a pan/zoom experiment tree, a live
-status strip with a `data → train → eval` sub-stage stepper, and an agent console that streams
-each agent's reasoning + tool calls. The main-agent prompt also carries a maintainable strategy
-playbook (`src/dataos/prompt/strategy.yaml`).
-
-## Stop policy
-
-For the PTB branch, the hard stop condition is wall-clock budget:
-
-```text
-Budget(max_wall_clock_s=...)
-```
-
-`Criterion(metric=..., threshold=...)` is kept as ranking / target metadata. Curation-Bench
-instead selects an official iteration budget:
-
-```text
-Budget(max_rounds=...)
-```
-
-Its run-scoped official suite has the same target count. A durable DataOS node claims one target;
-resume reuses that target, while an activated failed target still consumes its iteration. The
-seeded random-curation baseline is iteration 1. The two budget fields are mutually exclusive in a
-production run config.
-
-## Run PostTrainBench Agent Mode
-
-The real PostTrainBench path is:
-
-```text
-main-agent planner -> one exp sub-agent -> data operators -> Slurm train -> frozen eval
-```
-
-The user-facing entrypoint is one JSON file:
+## Configure and run
 
 ```bash
-uv run dataos configs/runs/ptb-h100-qwen-gsm8k.json
+uv sync
+cp configs/runs/example-paper-posttrainbench.json configs/runs/my-run.json
+uv run dataos configs/runs/my-run.json
+uv run dataos configs/runs/my-run.json --resume
 ```
 
-The JSON contains run identity, workspace, goal, bench, base model path, time
-budget, requested node/GPU/CPU resources, and fixed remote paths. Main-agent
-strategy is not configured here; each round writes its own plan.
+Fill the deployment, model and pool paths before starting. The run config selects the environment,
+task, benchmark, initial resources, execution paths, budget and agent provider. Its fields are
+specified in [the configuration contract](../../configs/CONTRACT.md). Experiment recipes and
+system revisions belong to versioned plans.
 
-Resume: rerun the same JSON. Completed rounds
-(`review.json` exists) are skipped. A sub-agent experiment resumes the same
-Claude Code session until it writes a terminal `report.json`.
+A new run gets a fresh workspace identity; `--resume` continues its persisted state. GPU work is
+submitted through the deployment's launcher. The execution environment supplies `dataos-data`,
+`dataos-train`, `dataos-eval` and their framework dependencies.
 
-## Run Config
-
-`configs/runs/ptb-h100-qwen-gsm8k.json` is the current H100/PTB run config
-example. It contains no secret values.
-
-Expected shape:
-
-```json
-{
-  "run_id": "ptb-h100-qwen-gsm8k",
-  "workspace": "workspace/ptb-h100-qwen-gsm8k",
-  "goal": "Use the fixed PTB data pool to improve the base model within a limited H100 budget.",
-  "bench": "gsm8k",
-  "base_model_path": "<hf_cache>/hub/models--Qwen--Qwen3-1.7B-Base/snapshots/<sha>",
-  "time_budget_hours": 10,
-  "resource": {
-    "node": "gpu04",
-    "gpus": 1,
-    "cpus": 8
-  },
-  "paths": {
-    "fixed_pool": "<pools_root>/processed/posttrainbench_fixed_pool_v1_full",
-    "conda_sh": "/data/software/miniconda3/etc/profile.d/conda.sh",
-    "train_env": "<envs_root>/train",
-    "eval_env": "<envs_root>/eval"
-  }
-}
-```
-
-Important fields:
-
-| field | meaning |
-| --- | --- |
-| `run_id` | resumable project/run id |
-| `workspace` | local run directory; it must end with `run_id` |
-| `bench` | one PostTrainBench bench to optimize |
-| `base_model_path` | exact H100 path of the base model |
-| `resource.*` | requested node, GPU count, and CPU count |
-| `paths.fixed_pool` | fixed PostTrainBench source pool |
-| `paths.train_env` / `paths.eval_env` | conda envs for train/data and eval |
-
-The CLI writes `run_config.json` and `resolved_config.json` into the workspace.
-The resolved config expands internal defaults such as SSH, Slurm partition/qos,
-remote deploy root, remote runs base, and key-file paths. The main-agent injects
-that resolved runtime block into each sub-agent prompt.
-
-## Verification
-
-```bash
-# L0/L1 local checks for the current loop and sub-agent executor
-python -m pytest tests/test_subagent_exec.py tests/test_auto_loop.py
-
-# L1 — real LLM produces a parseable PlanOut (auto-skips without key/CLI)
-python -m pytest tests/test_auto_l1.py
-```
-
-Before finishing code changes, run targeted Ruff on changed files. Full Ruff
-currently includes vendored/generated PostTrainBench assets and may report
-pre-existing issues outside the runtime surface:
-
-```bash
-uv run ruff check src tests
-```
-
-## Branch: agent-version-ptb
-
-On the `agent-version-ptb` branch, eval is fixed to PostTrainBench. The planner
-chooses data recipes and SFT hyperparameters; it does not change the scorer.
-
-Execution roles:
-
-| role | responsibility |
-| --- | --- |
-| main-agent | pick tree edges, launch exp sub-agents, resume sessions, attach reports, review results |
-| exp sub-agent | implement exactly one experiment: build data, train, eval, write `report.json` |
-
-Sub-agent constraints:
-
-- Experiments run sequentially; PTB uses one H100 at a time.
-- Non-LLM data processing, training, and eval generation run inside Slurm jobs.
-- Login node work is limited to `sbatch`, `sacct`/`squeue`, and bounded internet-only steps.
-- If an `llm_*` operator is used, only the bounded API scoring step may run on the login node.
-  Ordinary operators, full-pool reads, final `save_to_disk`, train, and eval stay off the login node.
-- Every experiment must write `report.json` with `status:"completed"` or `status:"failed"`.
-
-The `report.json` path is local under:
+## Task workflow
 
 ```text
-<workspace>/<project>/<study>/experiments/<exp>/report.json
+load task/environment facts and persisted state
+freeze the evaluation protocol
+initialize or restore environment data and the active Harness
+for each budgeted experiment:
+    Leader proposes a task or selects a pending Evolver candidate
+    validate parent, recipe, resources and task constraints
+    persist the Task Plan and fixed component references
+    Worker executes data processing, training and evaluation
+    record actual observations, artifacts, errors and status
+    Maintainer registers records, associations and component versions
+    Leader reviews task evidence and may request system evolution
+    Evolver assesses a validated candidate when one is present
+    record the selection decision and apply it separately
+select and check the final task output
 ```
 
-Remote artifacts live under:
+`ExperimentPlan` is the compact task proposal. `pipeline.task_from_experiment()` resolves it
+into a Task Plan with Data, Training and Eval Specs, component references and a fixed protocol
+reference. Worker reports record realized inputs and outputs independently of planned outputs.
+
+## Evolution workflow
+
+A Leader review can identify an `EvolutionIssue` with a limitation, objective and evidence
+references. The Evolver traces environment data and may first request diagnostics through an
+Analysis Spec. A completed Evolution Plan contains:
+
+- **Analysis Spec:** diagnostic question, source evidence and expected observations.
+- **Revision Spec:** parent variant, diagnosis, supporting evidence, Data/Model/Harness changes,
+  reusable resources and a candidate Task Plan.
+- **Validation Spec:** candidate task, frozen protocol, comparison references, performance
+  criteria and diagnostic observations declared before execution.
+
+Candidate validation uses the ordinary task execution path and consumes the task budget.
+Harness changes are staged in immutable candidate snapshots. The Worker resolves that explicit
+snapshot for validation; other invocations use the active snapshot.
+
+The Evolver records an adopt/retain decision after assessment. Required performance and
+diagnostic criteria must have recorded evidence. Adoption activates the selected Harness for
+subsequent invocations; retain preserves the parent configuration. Failed attempts, rejected
+candidates and earlier plan/component versions remain accessible.
+
+## Environment data and Harness
+
+`EnvironmentStore` supports registration, association, versioning, trace, inspect and analyze.
+A reference such as `task.n0001@v1` identifies an immutable record; a model directory is its
+access location. Native datasets, checkpoints and raw logs retain their storage formats.
+
+```bash
+uv run python -m dataos.environment --root /path/to/store list
+uv run python -m dataos.environment --root /path/to/store trace task.n0001@v1
+uv run python -m dataos.environment --root /path/to/store inspect task.n0001@v1
+```
+
+Harness snapshot identities are `harness-<32 hex digits>`. Snapshots include prompts, role
+settings, operators and pipeline files with content hashes. New invocations resolve their
+assigned snapshot and record its identity. Role prompts live under
+`src/dataos/prompt/{leader,evolver,worker,maintainer}/`; Worker reconnaissance has dedicated
+`worker/recon/context/` and `worker/turn/recon` templates.
+
+## Budget, output and resumption
+
+PostTrainBench uses a 10-hour wall-clock budget per model/benchmark. Consumption persists in
+`budget_state.json`; scheduler waiting intervals are merged and excluded. Clean pauses do not
+consume budget. Recovery after an unclean interruption conservatively accounts for at most one
+20-second heartbeat interval. Concurrent invocations cannot spend the same project balance.
+
+Curation-Bench uses 10 official iterations. Its seeded random baseline occupies iteration 1;
+a failed activated target consumes an iteration, and recovery reuses its durable allocation.
+Each iteration starts from the original target-model weights and follows the fixed recipe.
+
+PTB records the selected checkpoint in `endpoint.json` and checks it on the execution host.
+An inaccessible submission produces a failed endpoint, with a measured base-model reference
+when available. Curation selects the checkpoint with the highest normalized eight-benchmark
+mean. Final task selection is separate from system adoption.
+
+An interrupted Worker continues its saved native session when its original working directory
+is available. The controller locates that directory from provider metadata, `agent_workspace`
+or the role cache and refreshes the context with the current Harness. If the directory is
+unavailable, a new Worker session continues the durable task state and preserves
+`previous_session_id`. Changes to the frozen task/evaluation protocol reject resumption.
+
+## Run artifacts
 
 ```text
-<runtime_config.paths.runs_base>/<project>/<study>/<exp>/
+<workspace>/<project>/tree.json
+<workspace>/<project>/budget_state.json
+<workspace>/<project>/endpoint.json
+<workspace>/<project>/leader_session.json
+<workspace>/<project>/worker_recon.jsonl
+<workspace>/<project>/worker_recon_session.json
+<workspace>/<project>/<study>/plan.json
+<workspace>/<project>/<study>/review.json
+<workspace>/<project>/<study>/experiments/<experiment>/report.json
+<workspace>/<project>/<study>/experiments/<experiment>/worker_state.json
+<workspace>/_environment/<project>/environment.sqlite3
+<workspace>/_environment/<project>/research_state.json
+<workspace>/_environment/<project>/harness/active.json
+<workspace>/_environment/<project>/harness/versions/<snapshot>/manifest.json
 ```
+
+The monitor displays experiment trees, stage status, evidence and role transcripts. It observes
+execution; selection decisions remain recorded role outputs. Configure its HTTP port through
+`monitor_port` or `DATAOS_MONITOR_PORT`.

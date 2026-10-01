@@ -282,7 +282,7 @@ class TrainSpec(Spec):
 
     ``name``/``run_dir``/``resources`` come from :class:`~dataos_launch.spec.Spec`; what is
     special here is ``method``, and nothing else. It also carried a ``cluster`` block until
-    2026-08-14 — partition, QOS, node, filled by the brain from ``env.yaml`` and forwarded to the
+    2026-08-14 — partition, QOS, node, filled by the agent host from ``env.yaml`` and forwarded to the
     launcher on the Job. That was a third hand-written copy of a rule the other two instruments
     read from config, and it went stale the way a third copy does: when ``qos`` moved into the
     run config, this one kept reading a field that no longer existed and its jobs went to the

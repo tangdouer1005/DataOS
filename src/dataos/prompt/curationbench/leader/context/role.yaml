@@ -22,3 +22,10 @@ template: |
   Use its native
   eight-benchmark result and review for every later learned or heuristic selector. Every job uses
   {{ gpus }} GPU. Never read another run's suite or artifacts.
+
+  The final task output is the checkpoint with the highest normalized mean over the eight
+  benchmarks among all official iterations. Report all eight scores from that same checkpoint.
+
+  Hand concrete limitations to the Evolver with immutable evidence references using
+  evolution_issue in ReviewOut. The Evolver selects revisions; the Worker executes plans and
+  the Maintainer preserves actual records and provenance. Training and evaluation stay frozen.

@@ -66,7 +66,7 @@ def resolve_eval_template(repo: Path, task_config: str, bench: str, model_path: 
     """The protocol chat template for this model, from the MODEL's own config.json.
 
     Never from ``--model-name``/``--model-path`` substrings: that label is filled by the
-    experimenter (task.yaml's ``ctx.label``), so guessing from it let an agent change the eval
+    worker (task.yaml's ``ctx.label``), so guessing from it let an agent change the eval
     protocol by choosing a name. Keyed on ``model_type`` because a continuation node's model
     path is the parent's ``final_model`` dir and carries no family name, while a saved model
     always keeps its ``model_type``. Raises rather than guessing.

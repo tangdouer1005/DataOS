@@ -61,7 +61,7 @@ class Spec(Model, ABC):
         A run_dir holds a node, and a node submits many jobs: one data build, one training run,
         then one evaluation per checkpoint. Writing ``<stage>_spec.json`` gave all six evals the
         same path, so the file that claims to record what was intended held only the last of
-        them — and the experimenter took to inventing ``eval_handle_final.json`` and
+        them — and the worker took to inventing ``eval_handle_final.json`` and
         ``eval_handle_ck100.json`` to keep the others, which is the recipe naming its own
         manifest all over again.
         """

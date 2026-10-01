@@ -4,6 +4,12 @@ This deployment is intentionally separate from `PTB_H100_slurm`. It provisions t
 supported Curation-Bench target, `llava665k_smolvlm_8bench_10k_unlimited`, without changing any
 PostTrainBench runtime or asset.
 
+These files describe Runtime Layer deployment facts. The Agent Layer uses Leader, Evolver,
+Worker and Maintainer; the Worker executes curation, training and evaluation through this
+environment. Plans and observations are registered in the Environment Data Layer at
+`workspace/_environment/<project>/`. The external Curation-Bench harness is a task backend,
+separate from DataOS's immutable agent Harness snapshots.
+
 The deployment has five frozen pieces:
 
 - DataOS control venv: `envs/dataos_cli/.venv` (only the DataOS lifecycle CLIs).
@@ -71,11 +77,14 @@ This environment does not claim VisionFlan, LLaVA-7B or Qwen task support. Add a
 deployment after those pools/models are provisioned; do not point their task IDs at placeholder
 paths in this profile.
 
-The official run requests two H100s for training and evaluation; the frozen trainer derives two
-DDP processes from the Slurm allocation. CPU curation retains the cluster's mandatory minimum GPU.
+This is a historical H100 deployment. The paper protocol uses one A100 for each fixed training
+recipe; select the corresponding hardware in a provisioned environment before claiming paper
+reproduction. The example run requests one GPU and ten iterations at medium researcher effort.
+CPU curation retains this cluster's mandatory minimum GPU.
 Evaluation is split at the task contract: the Slurm job runs VLMEvalKit `--mode infer` with no
 credentials, then
 `dataos-eval collect` runs `--mode eval --reuse` on the login node with ChatAnywhere
-`qwen3.5-plus`. The endpoint and key-file path are environment facts; model and concurrency are
+`qwen3.5-27b` with four workers, as declared in the paper. Provision a compatible judge endpoint
+and verify its model identity. The endpoint and key-file path are environment facts; model and concurrency are
 frozen task facts. The credential-log compatibility patch is verified before use so the API key
 cannot be written by VLMEvalKit's INFO logging.

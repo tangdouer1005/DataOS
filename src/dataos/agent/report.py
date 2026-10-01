@@ -1,4 +1,4 @@
-"""report.json — the experimenter's one output, and the leader's evidence for the next round.
+"""report.json — the worker's one output, and the leader's evidence for the next round.
 
 THE ADMISSION RULE for every field here: *would the leader act differently because of it?*
 Paths, names, derivable counts and un-verifiable transcripts answer no, so they are not here.
@@ -40,7 +40,7 @@ projection. The measurement that makes this affordable: the deepest run of the p
 24 reports totalling 145 KB (~37k tokens) for its ENTIRE history, and the per-round increment is
 one report.
 
-``extra="allow"`` is deliberate. Experimenters volunteered an ``eval_format_contract`` block
+``extra="allow"`` is deliberate. Workers volunteered an ``eval_format_contract`` block
 (parser location, format sensitivity, expected target shape, pre-check outcome) that no contract
 asked for and nothing consumed — high-value information the platform was throwing away. Since the
 leader now sees the whole report, volunteered fields reach it.
@@ -50,7 +50,7 @@ WHY NOTHING HERE IS REQUIRED
 Because a report carries two payloads with opposite natures, and validation helps neither.
 
 The MEASUREMENTS (score, limit, n_samples, stderr, elapsed) are written by the frozen eval harness
-into ``summary.json``. When the experimenter restates them here it is acting as a courier, and a
+into ``summary.json``. When the worker restates them here it is acting as a courier, and a
 courier of numbers should be removed, not inspected: ``roles._stamp_report`` now reads the
 harness's own files and overwrites this block, so what reaches the leader is machine-sourced and
 the fields below are documentation of what will appear, not a demand on the writer.
@@ -94,7 +94,7 @@ TERMINAL = frozenset({"completed", "failed"})
 
 
 class ScriptRef(BaseModel):
-    """A script the experimenter wrote, identified so a later round can reproduce it.
+    """A script the worker wrote, identified so a later round can reproduce it.
 
     Its consumer is NOT the leader — the leader cannot read a script either. This exists for
     reproducibility and audit: the previous batch produced 4494 and 9028 rows from one nominally
@@ -203,9 +203,9 @@ class TrainStage(Stage):
 
 
 class SweepPoint(BaseModel):
-    """One scored eval directory. Written by the runtime, never by the experimenter.
+    """One scored eval directory. Written by the runtime, never by the worker.
 
-    Asking the experimenter to declare its own sweep only ever surfaced the winner: 15 of the 29
+    Asking the worker to declare its own sweep only ever surfaced the winner: 15 of the 29
     nodes of the 2026-08-13 batch scored between 2 and 6 checkpoints on the FULL benchmark and
     reported the maximum, and nothing downstream could see that a champion's 30.36 came from
     checkpoint 12 while its final weights scored 28.12. The eval dirs were on disk the whole time.
@@ -220,14 +220,14 @@ class SweepPoint(BaseModel):
 
 
 class EvalStage(Stage):
-    """The one stage whose numbers are not the experimenter's to write.
+    """The one stage whose numbers are not the worker's to write.
 
     ``summary_dir`` is the only field here it declares. Which measurement a node stands behind is
-    a DECISION — a node may score six checkpoints — and decisions are the experimenter's. What that
+    a DECISION — a node may score six checkpoints — and decisions are the worker's. What that
     measurement says is not: the frozen harness already wrote it to ``summary.json``, so every
     number below is stamped from there by ``roles._stamp_measurements``.
 
-    Asking for the numbers anyway made the experimenter a courier, and couriers introduce errors
+    Asking for the numbers anyway made the worker a courier, and couriers introduce errors
     that look like results. The previous contract had to concede as much in writing ("a typo here
     costs nothing"), and the runtime carried a whole reconciliation path — match the claimed score
     against the scored eval dirs, warn when it matches none — to defend against a claim it did not
@@ -271,7 +271,7 @@ class EvalStage(Stage):
         default=None,
         description="every scored eval dir under this node, winner included — stamped by the "
         "runtime from the harness's own files, so 'the midpoint beat the final' reaches the next "
-        "round whether or not the experimenter thought to mention it.",
+        "round whether or not the worker thought to mention it.",
     )
 
     @field_validator("checkpoint_sweep", mode="before")
@@ -279,7 +279,7 @@ class EvalStage(Stage):
     def _sweep_prose_is_no_sweep(cls, v):
         """A non-list here means no sweep, not a broken report.
 
-        The runtime stamps this field and the experimenter is not asked for it — but it is in the
+        The runtime stamps this field and the worker is not asked for it — but it is in the
         schema, so two of them explained in it why they had skipped the sweep: "NOT RUN - dropped
         per the leader's budget order" and "not run by design". Typed as a list, pydantic rejected
         both WHOLE documents, and the scores beside the sentence — 28.0 and 72.0 — read back as
@@ -331,7 +331,7 @@ class ReviewStage(Stage):
     def _sampled_from_sample_size(cls, data: object) -> object:
         """Let ``sample_size`` stand in for ``sampled``.
 
-        An experimenter wrote ``sample_size: {"correct": 5, "wrong": 5}`` and no ``sampled``; the
+        An worker wrote ``sample_size: {"correct": 5, "wrong": 5}`` and no ``sampled``; the
         field the leader reads was then absent even though the report had said MORE than the
         contract asked. Deriving costs six lines and removes the whole class of "right answer,
         wrong key".
@@ -358,7 +358,7 @@ class ReviewStage(Stage):
 
 
 class Stages(BaseModel):
-    # `forbid` here rejected a whole report because an experimenter declared an `export` stage for
+    # `forbid` here rejected a whole report because a Worker declared an `export` stage for
     # its LoRA merge — a stage that really happened, described in the natural place.
     model_config = ConfigDict(extra="allow")
 
@@ -374,7 +374,7 @@ class Stages(BaseModel):
         default=None,
         description="written in a SECOND pass, after the score is already on disk. A completed "
         "report without review is acceptable — the salvage path produces exactly that when the "
-        "experimenter is cut off after scoring; a review written before the score is a violation.",
+        "worker is cut off after scoring; a review written before the score is a violation.",
     )
 
 
@@ -419,7 +419,7 @@ def read(raw: dict) -> Report:
 def is_terminal(raw: dict) -> bool:
     """Is the experiment over? The loop's one control question, asked of the one field that answers.
 
-    ``status`` is a cursor. While the experimenter is working it names the stage in progress, and
+    ``status`` is a cursor. While the worker is working it names the stage in progress, and
     the only two values that end it are in :data:`TERMINAL`. So anything this does not recognise —
     a stage name it has never heard of, a typo, a word from some future pipeline — is *in flight*,
     and the loop keeps waiting.

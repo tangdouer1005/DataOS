@@ -8,7 +8,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
 
-# Why a run ended. Richer than a bool so the brain can react (disconnected -> retry).
+# Why a run ended. Richer than a bool so the agent host can react (disconnected -> retry).
 Status = Literal["done", "max_steps", "timeout", "disconnected", "error", "refused"]
 
 # The one streaming event type. Every backend's stream maps onto these four.
@@ -22,7 +22,7 @@ class AgentConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: str                                   # claude | kimi | qwen | fake | ...
+    provider: str                                   # claude | kimi | qwen | codex
     model: Optional[str] = None                     # None -> the CLI's default model
     instructions: Optional[str] = None              # system prompt / append-system-prompt
     effort: Optional[str] = None                    # thinking level (claude: low/medium/high/xhigh/max)

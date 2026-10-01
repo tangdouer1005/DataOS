@@ -1,4 +1,4 @@
-"""Runtime composer — resolve the three-layer config into the two prompt sections.
+"""Runtime composer — resolve three configuration categories into the two prompt sections.
 
 The unified config lives IN this repo under ``configs/``:
 
@@ -7,11 +7,11 @@ The unified config lives IN this repo under ``configs/``:
     configs/runs/*.json                   per-run facts + environment/task pointers
 
 ``resolve()`` fills ``{{env.*}}/{{run.*}}/{{task.*}}`` in the env/task contracts
-(``{ctx.*}`` placeholders are preserved for the experimenter to fill at execution
+(``{ctx.*}`` placeholders are preserved for the worker to fill at execution
 time); ``render()`` turns the resolved contract into the ENV OPS + TASK prompt
 sections. Absorbed from DataOS-Runtime's compose.py — no external checkout, no
 sys.path games. Only pyyaml + jinja2. Field spec: ``configs/CONTRACT.md``; design:
-``docs/runtime-contract.md``.
+``configs/CONTRACT.md``.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def _validate(env: dict, task: dict) -> None:
     _require(env, ["name", "kind", "access", "tools", "operations"], "env.yaml")
     # `submit`/`poll`/`cancel` used to be required here and rendered into the prompt as a
     # ready-to-run ssh+sbatch line. That was a second submission path, advertised by us, next to
-    # the three instruments — and an experimenter used it: job 29154 went out through it and
+    # the three instruments — and a Worker used it: job 29154 went out through it and
     # hand-re-derived the TMPDIR, offline-HF and venv setup dataos-data already owns. The tools
     # provide submit/status/cancel now, including `dataos-data probe` for a script that produces
     # nothing, so the escape hatch has nothing left to be an escape from.
@@ -143,7 +143,7 @@ def render(resolved: dict) -> tuple[str, str]:
     return env_ops, task_def
 
 
-# --- brain-side wiring ---------------------------------------------------------
+# --- agent-host wiring ---------------------------------------------------------
 
 
 def build_run_config(cfg, *, parent_model: str, eval_limit: int) -> dict:
@@ -191,7 +191,31 @@ def task_agent_config(cfg) -> dict:
     """Agent-loop facts selected by the root task contract."""
     runtime = getattr(cfg, "runtime_config", {}) or {}
     task_name = runtime.get("task", "posttrainbench")
-    return dict(load_task_contract(_REPO_ROOT, task_name).get("agent") or {})
+    agent = dict(load_task_contract(_REPO_ROOT, task_name).get("agent") or {})
+    # Normalize archived task keys at the read boundary; active callers use paper names.
+    legacy_recon = agent.pop("investigator", True)
+    agent.setdefault("recon", legacy_recon)
+    from dataos.prompt import canonical_name
+
+    for section in ("context", "turns"):
+        configured = dict(agent.get(section) or {})
+        old_worker = configured.pop("experimenter", None)
+        if "worker" not in configured and old_worker is not None:
+            configured["worker"] = old_worker
+        configured = {
+            key: [canonical_name(path) for path in value] if isinstance(value, list)
+            else canonical_name(value) if isinstance(value, str) else value
+            for key, value in configured.items()
+        }
+        if configured:
+            agent[section] = configured
+    if agent.get("baseline"):
+        baseline = dict(agent["baseline"])
+        old_brief = baseline.pop("subagent_brief", None)
+        if "worker_brief" not in baseline and old_brief is not None:
+            baseline["worker_brief"] = old_brief
+        agent["baseline"] = baseline
+    return agent
 
 
 def task_stage_config(cfg, stage: str) -> dict:

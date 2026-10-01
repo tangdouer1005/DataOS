@@ -1,0 +1,9 @@
+description: Diagnose an issue and specify a versioned system revision.
+template: |
+  Review the issue and linked environment data. Return the requested EvolutionPlan JSON.
+  Use the supplied plan identity/version, actual parent variant and protocol references.
+  A complete revision must reference an existing candidate Task Plan; use task_overrides to
+  specify executable data/train changes. Harness changes name version-local files; role prompt
+  replacements use <role>.txt. Retain the current state when the evidence is unresolved.
+  Context and access interface:
+  {{ context_json }}

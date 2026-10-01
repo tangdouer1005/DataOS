@@ -31,7 +31,7 @@ template: |
   for a confirmation-only experiment. Reuse existing predictions and logs for further analysis;
   do not request another training/evaluation run merely to verify a previous result.
 
-  In `data` or the subagent brief, state the primary intervention, the evidence supporting it,
+  In `data` or the Worker brief, state the primary intervention, the evidence supporting it,
   what should remain controlled, and the expected data change relative to the chosen reference.
   Distinguish observed errors from untested causal hypotheses. A benchmark name or an aggregate
   score change alone does not establish which training examples are useful. Require a
@@ -52,7 +52,7 @@ template: |
   {% if catalog_pointer %}
 
   Available compatible data operators: read {{ catalog_pointer }}. Use their exact names in the
-  recipe when they implement the intended step; the experimenter may add a run-local operator for
+  recipe when they implement the intended step; the worker may add a run-local operator for
   a genuinely missing operation.
   {% else %}
 

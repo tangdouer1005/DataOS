@@ -1,1 +1,1 @@
-"""Training backends (LLaMA-Factory, verl, dummy)."""
+"""Training backends (LLaMA-Factory and verl)."""

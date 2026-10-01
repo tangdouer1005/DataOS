@@ -8,7 +8,7 @@ against these models and repository-side invariants.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class ExperimentPlan(BaseModel):
@@ -48,11 +48,28 @@ class ExperimentPlan(BaseModel):
         "you can — the review of this node is shown this prediction next to what actually "
         "happened, so state something that can turn out wrong",
     )
-    subagent_brief: str = Field(
+    worker_brief: str = Field(
         default="",
+        validation_alias=AliasChoices("worker_brief", "subagent_brief"),
         description="only what data/train cannot already say: the intent behind this recipe, and "
-        "any judgement call the experimenter has to make. Do not restate the recipe values",
+        "any judgement call the worker has to make. Do not restate the recipe values",
     )
+
+
+class EvolutionIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    issue: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+    evidence_refs: list[str] = Field(min_length=1)
+
+
+class TaskSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    selected_node_id: str = Field(min_length=1)
+    evaluation_ref: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
 
 
 class ReviewOut(BaseModel):
@@ -65,4 +82,12 @@ class ReviewOut(BaseModel):
     recommendation_for_future_growth: str = Field(
         default="",
         description="a concrete hint for later parent/plan choices",
+    )
+    evolution_issue: EvolutionIssue | None = Field(
+        default=None,
+        description="Concrete limitation, evidence references and objective to hand to the Evolver",
+    )
+    task_output_selection: TaskSelection | None = Field(
+        default=None,
+        description="Current eligible task checkpoint selection, separate from system adoption",
     )

@@ -37,8 +37,7 @@ with ``enable_thinking`` defaulting to true that turn is a ``## Metadata`` block
 message for gsm8k / humaneval / gpqamain / aime2025, so every one of those prompts carries it.
 Leaving ``default_system`` empty made the training prompt 55 bytes against the scorer's 1360 —
 the model was trained without an instruction it was then evaluated under. The constants below are
-a hand translation of both branches of that header; ``tests/test_train_eval_template_parity.py``
-renders the jinja and this template on the same messages and fails if they drift apart.
+a hand translation of both branches of that header so training and evaluation share the format.
 
 The one field that cannot match is ``Today Date``: the jinja renders it at eval time, so this side
 renders it at registration time. Same day → identical; different day → one line differs.
@@ -61,7 +60,6 @@ DATAOS_TEMPLATES: tuple[str, ...] = ("smollm3", "smollm3_nothink")
 #: (``configs/tasks/<task>/eval/protocol.yaml`` -> ``model_families[*].train_template``), which
 #: declares both halves of the pair on one line; this dict mirrors its train half because this
 #: package runs in a venv that has no access to that file at import time.
-#: ``tests/agent/test_eval_protocol_config.py`` fails if the two drift.
 #: Both halves must render the same turn tokens or the score is capped by protocol instead of
 #: capability. Keyed on ``model_type`` rather than a path substring
 #: because a continuation node's model path is the PARENT's ``final_model`` dir and carries no
